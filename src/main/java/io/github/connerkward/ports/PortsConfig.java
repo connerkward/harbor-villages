@@ -26,6 +26,8 @@ public final class PortsConfig {
     public static final ModConfigSpec.ConfigValue<String> TEMPERATE_FREEZE_ANCHOR;
     public static final ModConfigSpec.IntValue TEMPERATE_FREEZE_SAMPLES;
     public static final ModConfigSpec.IntValue TEMPERATE_THAW_TICKS;
+    /** Razed harbor villages (Tradewind Lib): harbor villages may generate razed; their docks then stand as weathered ruins. */
+    public static final ModConfigSpec.BooleanValue RAZED_HARBOR_VILLAGES;
     public static final ModConfigSpec.BooleanValue RIVER_MILL_ENABLED;
     public static final ModConfigSpec.IntValue RIVER_MILL_VILLAGE_RADIUS;
     public static final ModConfigSpec.BooleanValue STREAM_MILL_ENABLED;
@@ -84,6 +86,9 @@ public final class PortsConfig {
                         "(same seed = same bridges). 0 = never, 1 = same as PHYSICAL.")
                 .defineInRange("bridgeGateHullOnlyChance", 0.10, 0.0, 1.0);
 
+        RAZED_HARBOR_VILLAGES = b.comment("Razed villages (needs Tradewind Lib): harbor villages and the docks of a razed village stand as ruins (charred, collapsed, no villagers).",
+                        "The share of razed villages is Tradewind Lib's. false = harbor villages are never razed and their docks stay intact.")
+                .define("razedHarborVillages", true);
         RIVER_MILL_ENABLED = b.comment("River mills: at most one mill house per village (vanilla or another village mod) on the bank of a RIVER (river biome, not sea or lake),",
                         "with a Create water wheel standing in the river. Placed on the generated chunks like a port; never where it would close a",
                         "boat lane (3 blocks) or a ship channel. false = none are placed (already placed ones stay).")

@@ -119,6 +119,7 @@ public final class PortManager {
      * weathered `_ruined` port. Decided from the jigsaw pool names of the village's own pieces: >=25% must match.
      */
     static boolean isRuined(StructureStart ss) {
+        if (RazedLink.razed(ss)) return true;   // razed by Tradewind Lib (MM-D538) and the harbor flag is on: weathered docks
         int pool = 0, ruin = 0;
         for (StructurePiece pc : ss.getPieces()) {
             if (!(pc instanceof PoolElementStructurePiece pe)) continue;

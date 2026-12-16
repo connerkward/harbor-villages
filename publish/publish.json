@@ -3,6 +3,7 @@
   "display_name": "Create Atmospherics: Harbor Villages",
   "slug": "harbor-villages",
   "summary": "Villages by the water grow real harbors: ports sized to the water, waterfront buildings, port towns, a Shipwright villager and sea routes.",
+  "tagline": "Real harbors, docks and port towns for coastal villages",
   "license_id": "MIT",
   "version_from": "gradle.properties",
   "jar": "build/libs/ports-neoforge-1.21.1-{version}.jar",
@@ -55,7 +56,28 @@
     "icon": "publish/icon.png",
     "banner": "publish/banner.png"
   },
-  "gallery": [],
+  "gallery": [
+    {
+      "file": "ports-mod-01-harbor-village-on-the-bay.png",
+      "title": "A harbor village on the bay",
+      "description": "A coastal village with its waterfront quarter and timber landing stage, built where the water is deep enough to float a boat."
+    },
+    {
+      "file": "ports-mod-02-quay-and-warehouses-from-above.png",
+      "title": "Quay and warehouses",
+      "description": "The harbor quarter from above: dockside houses and a cut channel joined to the village street."
+    },
+    {
+      "file": "ports-mod-03-landing-stage-and-waterfront.png",
+      "title": "Landing stage and waterfront",
+      "description": "Houses along the shore with a crane post and berth at the end of the quay."
+    },
+    {
+      "file": "ports-mod-04-harbor-houses-and-berth.png",
+      "title": "Harbor houses and berth",
+      "description": "The working waterfront seen from the beach, the berth and crane at its end."
+    }
+  ],
   "export": {
     "exclude": [
       "tools/import_pns_town.py",
@@ -78,5 +100,9 @@
       "libs/**"
     ],
     "jar_exclude": []
+  },
+  "curseforge": {
+    "project_id": 1878896,
+    "url": "https://www.curseforge.com/minecraft/mc-mods/create-atmospherics-harbor-villages"
   }
 }

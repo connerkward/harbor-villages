@@ -57,6 +57,7 @@ public class PortsMod {
     public PortsMod(IEventBus modBus, ModContainer container) {
         container.registerConfig(ModConfig.Type.COMMON, PortsConfig.SPEC);
         modBus.addListener(Shipwright::onRegister);
+        RazedLink.register();
         PortTown.register(modBus);   // tradewind_harbor_villages:port_town structure type + piece (generates only with portTown = true)
         io.github.connerkward.ports.fisherman.FishermanEntities.register(modBus);
         NeoForge.EVENT_BUS.register(new io.github.connerkward.ports.fisherman.FishermanEvents());

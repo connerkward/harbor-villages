@@ -37,12 +37,13 @@ neoForge {
     }
 }
 
+def currencyJar = publishBuild ? files(fileTree(dir: 'libs', include: 'tradewind-lib-*.jar'))
+        : files("${repoRoot}/tradewind-lib/build/libs/tradewind-lib-neoforge-1.21.1-${currency_version}.jar")
+
 dependencies {
     // Compile-only jars. Tradewind Lib provides tradewind_currency (OPTIONAL at runtime via Money/MoneyCurrency); the Caravan Roads API jar
     // is OPTIONAL at runtime (CaravanRoadsBridge, guarded by ModList.isLoaded).
     // Public build: put tradewind-lib-neoforge-1.21.1-<version>.jar and caravanroads-api.jar in libs/. Private pack: built in the sibling mod folders.
-    def currencyJar = publishBuild ? files(fileTree(dir: 'libs', include: 'tradewind-lib-*.jar'))
-            : files("${repoRoot}/tradewind-lib/build/libs/tradewind-lib-neoforge-1.21.1-${currency_version}.jar")
     def caravanJar = publishBuild ? files('libs/caravanroads-api.jar')
             : files(project.findProperty('caravanApiJar') ?: "${repoRoot}/caravan-roads/build/libs/caravanroads-api.jar")
     compileOnly currencyJar
@@ -67,17 +68,19 @@ if (publishBuild) {
                 '**/PnsTrailBedProcessor.java', '**/PnsBoardwalkProcessor.java', '**/SpawnHarbourBoard.java'
         srcDir 'src/publish/java'
     }
-    sourceSets.main.resources.srcDir 'src/publish/resources'   // the shared village style tables, bundled
     tasks.named('processResources', ProcessResources) { from(projectDir) { include 'LICENSE' } }
 }
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 
 processResources {
-    if (!publishBuild) {
-        // the shared village style table (repo-root data/tradewind/palettes) rides in the jar: Palettes reads /data/tradewind/palettes/
-        from("${repoRoot}/data/tradewind/palettes") { into 'data/tradewind/palettes' }
-        from("${repoRoot}/data/tradewind") { include 'bridge_look.json'; into 'data/tradewind' }   // the context style rules: PortStyle reads ports.maxTier
+    // the shared village style table and context style rules live ONCE, in Tradewind Lib (tradewind/palettes, tradewind/bridge_look.json);
+    // they are bundled here under data/tradewind/ (Palettes reads /data/tradewind/palettes/, PortStyle reads ports.maxTier). The Lib jar is
+    // the compile jar in both builds (libs/ in the public build).
+    from({ zipTree(currencyJar.singleFile) }) {
+        include 'tradewind/palettes/**', 'tradewind/bridge_look.json'
+        eachFile { it.path = 'data/' + it.path }
+        includeEmptyDirs = false
     }
     inputs.property 'version', project.version
     filesMatching('META-INF/neoforge.mods.toml') { expand version: project.version }
