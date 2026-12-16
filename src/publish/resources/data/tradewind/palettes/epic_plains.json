@@ -1,0 +1,29 @@
+{
+ "id": "tradewind:epic_plains",
+ "family": "epic",
+ "biome": "plains",
+ "note": "",
+ "roles": {
+  "wood": "spruce",
+  "planks": "spruce_planks",
+  "log": "oak_log",
+  "stripped_log": "stripped_spruce_log",
+  "stairs": "spruce_stairs",
+  "slab": "spruce_slab",
+  "fence": "spruce_fence",
+  "door": "spruce_door",
+  "trapdoor": "spruce_trapdoor",
+  "stone": "stone_bricks",
+  "stone_aged": "mossy_cobblestone",
+  "stone_alt": "cobblestone",
+  "stone_stairs": "stone_brick_stairs",
+  "stone_slab": "stone_brick_slab",
+  "wall": "mud_brick_wall",
+  "path": "dirt_path",
+  "ground": "grass_block",
+  "roof": "spruce_stairs",
+  "roof_slab": "spruce_slab",
+  "accent": "packed_mud",
+  "light": "lantern"
+ }
+}

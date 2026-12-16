@@ -1,0 +1,11 @@
+.gradle/
+build/
+libs/
+run/
+.serve-url
+tools/viewer/.serve-url
+tools/viewer/buildings.json
+*.iml
+tools/viewer/world.json
+tools/viewer/world/
+src/generated/

@@ -1,0 +1,84 @@
+// ports-mod — water-connected village ports + maritime graph (NeoForge 1.21.1).
+// Build: ./gw build -Ppublish=true (public, see below) or ./gw build (private pack).
+
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.149'
+}
+
+version = mod_version
+group = 'io.github.connerkward.ports'
+base { archivesName = 'ports-neoforge-1.21.1' }
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+// Public variant: ./gw build -Ppublish=true. It leaves out the parts of the private pack this mod does not ship (an imported
+// dock-town piece set and civ-layer contract boards; no-op stubs stand in for them) and reads its compile-only jars from libs/.
+// The default build (no flag) is the private pack jar. Keep in sync with publish/publish.json export.exclude.
+def publishBuild = (project.findProperty('publish') ?: 'false') == 'true'
+def repoRoot = projectDir.parentFile   // private pack layout only; the public build never touches it
+
+neoForge {
+    version = project.neo_version
+    runs {
+        server {
+            server()
+            gameDirectory = project.file('run')
+            // -Dports.selftest=true: boots, force-generates nearby villages, logs the graph, halts.
+            systemProperty 'ports.selftest', System.getProperty('ports.selftest', 'false')
+            systemProperty 'ports.selftest.villages', System.getProperty('ports.selftest.villages', '8')
+            systemProperty 'ports.selftest.radius', System.getProperty('ports.selftest.radius', '1800')
+        }
+    }
+    mods { tradewind_harbor_villages { sourceSet(sourceSets.main) } }
+    unitTest {
+        enable()
+        testedMod = mods.tradewind_harbor_villages
+    }
+}
+
+dependencies {
+    // Compile-only jars. Tradewind Lib provides tradewind_currency (OPTIONAL at runtime via Money/MoneyCurrency); the Caravan Roads API jar
+    // is OPTIONAL at runtime (CaravanRoadsBridge, guarded by ModList.isLoaded).
+    // Public build: put tradewind-lib-neoforge-1.21.1-<version>.jar and caravanroads-api.jar in libs/. Private pack: built in the sibling mod folders.
+    def currencyJar = publishBuild ? files(fileTree(dir: 'libs', include: 'tradewind-lib-*.jar'))
+            : files("${repoRoot}/tradewind-lib/build/libs/tradewind-lib-neoforge-1.21.1-${currency_version}.jar")
+    def caravanJar = publishBuild ? files('libs/caravanroads-api.jar')
+            : files(project.findProperty('caravanApiJar') ?: "${repoRoot}/caravan-roads/build/libs/caravanroads-api.jar")
+    compileOnly currencyJar
+    testImplementation currencyJar // unit-test mode loads our mods; currency present exercises the delegate
+    compileOnly caravanJar
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+    // civ-layer: OPTIONAL at runtime (not in the public build). SpawnHarbourBoard places the spawn-side contract board when civlayer is loaded.
+    if (!publishBuild) compileOnly files("${repoRoot}/civ-layer/build/libs/civ-layer-neoforge-1.21.1-${civlayer_version}.jar")
+}
+
+tasks.named('test', Test) { useJUnitPlatform() }
+
+// Private pack: imported piece set (git-ignored; absent from the public build).
+if (!publishBuild) sourceSets.main.resources.srcDir 'src/generated/resources'
+
+if (publishBuild) {
+    // main java minus the third-party-derived classes, plus the stubs (stub files are named *Stub.java so the excludes miss them;
+    // they declare the package-private classes DockTownPns and SpawnHarbourBoard, which javac allows in a differently named file)
+    sourceSets.main.java {
+        exclude '**/DockTownPns.java', '**/PnsNaturalGround.java', '**/PnsPileFootings.java', '**/PnsConnectionsProcessor.java',
+                '**/PnsTrailBedProcessor.java', '**/PnsBoardwalkProcessor.java', '**/SpawnHarbourBoard.java'
+        srcDir 'src/publish/java'
+    }
+    sourceSets.main.resources.srcDir 'src/publish/resources'   // the shared village style tables, bundled
+    tasks.named('processResources', ProcessResources) { from(projectDir) { include 'LICENSE' } }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+processResources {
+    if (!publishBuild) {
+        // the shared village style table (repo-root data/tradewind/palettes) rides in the jar: Palettes reads /data/tradewind/palettes/
+        from("${repoRoot}/data/tradewind/palettes") { into 'data/tradewind/palettes' }
+        from("${repoRoot}/data/tradewind") { include 'bridge_look.json'; into 'data/tradewind' }   // the context style rules: PortStyle reads ports.maxTier
+    }
+    inputs.property 'version', project.version
+    filesMatching('META-INF/neoforge.mods.toml') { expand version: project.version }
+}

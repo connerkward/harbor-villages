@@ -1,0 +1,29 @@
+{
+ "id": "tradewind:epic_savanna",
+ "family": "epic",
+ "biome": "savanna",
+ "note": "",
+ "roles": {
+  "wood": "birch",
+  "planks": "birch_planks",
+  "log": "acacia_log",
+  "stripped_log": "stripped_birch_log",
+  "stairs": "birch_stairs",
+  "slab": "birch_slab",
+  "fence": "birch_fence",
+  "door": "birch_door",
+  "trapdoor": "birch_trapdoor",
+  "stone": "cobblestone",
+  "stone_aged": "mossy_cobblestone",
+  "stone_alt": "stone_bricks",
+  "stone_stairs": "cobblestone_stairs",
+  "stone_slab": "cobblestone_slab",
+  "wall": "sandstone_wall",
+  "path": "smooth_sandstone",
+  "ground": "coarse_dirt",
+  "roof": "mud_brick_stairs",
+  "roof_slab": "mud_brick_slab",
+  "accent": "cracked_stone_bricks",
+  "light": "lantern"
+ }
+}

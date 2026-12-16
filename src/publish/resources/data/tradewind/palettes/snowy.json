@@ -1,0 +1,29 @@
+{
+ "id": "tradewind:snowy",
+ "family": "vanilla",
+ "biome": "snowy",
+ "note": "",
+ "roles": {
+  "wood": "spruce",
+  "planks": "spruce_planks",
+  "log": "spruce_log",
+  "stripped_log": "stripped_spruce_log",
+  "stairs": "spruce_stairs",
+  "slab": "spruce_slab",
+  "fence": "spruce_fence",
+  "door": "spruce_door",
+  "trapdoor": "spruce_trapdoor",
+  "stone": "cobblestone",
+  "stone_aged": "cobblestone",
+  "stone_alt": "diorite",
+  "stone_stairs": "cobblestone_stairs",
+  "stone_slab": "cobblestone_slab",
+  "wall": "cobblestone_wall",
+  "path": "dirt_path",
+  "ground": "snow_block",
+  "roof": "spruce_stairs",
+  "roof_slab": "spruce_slab",
+  "accent": "diorite",
+  "light": "lantern"
+ }
+}

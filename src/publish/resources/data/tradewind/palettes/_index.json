@@ -1,0 +1,241 @@
+{
+ "version": 1,
+ "default": "plains",
+ "structure": [
+  [
+   "^(suzhou|tradewind_watersidetowns):.*suzhou",
+   "suzhou"
+  ],
+  [
+   "^chinese:",
+   "suzhou"
+  ],
+  [
+   "^joshie:.*ocean",
+   "tidal_ocean"
+  ],
+  [
+   "^ctov:.*village_(plains|plains_fortified|dark_forest|mushroom)$",
+   "ctov_plains"
+  ],
+  [
+   "^ctov:.*village_(taiga|taiga_fortified|christmas|halloween)$",
+   "ctov_taiga"
+  ],
+  [
+   "^ctov:.*village_(mountain|mountain_alpine)$",
+   "ctov_mountain"
+  ],
+  [
+   "^ctov:.*village_(swamp|swamp_fortified)$",
+   "ctov_swamp"
+  ],
+  [
+   "^ctov:.*village_(jungle|jungle_tree)$",
+   "ctov_jungle"
+  ],
+  [
+   "^ctov:.*village_beach$",
+   "ctov_beach"
+  ],
+  [
+   "^ctov:.*village_(desert|desert_oasis)$",
+   "ctov_desert"
+  ],
+  [
+   "^ctov:.*village_(mesa|mesa_fortified)$",
+   "ctov_mesa"
+  ],
+  [
+   "^ctov:.*village_(savanna|savanna_na)$",
+   "ctov_savanna"
+  ],
+  [
+   "^ctov:.*village_snowy",
+   "ctov_snowy"
+  ],
+  [
+   "^minecraft:village_plains$",
+   "plains"
+  ],
+  [
+   "^minecraft:village_desert$",
+   "desert"
+  ],
+  [
+   "^minecraft:village_savanna$",
+   "savanna"
+  ],
+  [
+   "^minecraft:village_snowy$",
+   "snowy"
+  ],
+  [
+   "^minecraft:village_taiga$",
+   "taiga"
+  ],
+  [
+   "^(mr_epic_structuresvillages|tradewind_epic|epic[a-z_]*):.*plains",
+   "epic_plains"
+  ],
+  [
+   "^(mr_epic_structuresvillages|tradewind_epic|epic[a-z_]*):.*desert",
+   "epic_desert"
+  ],
+  [
+   "^(mr_epic_structuresvillages|tradewind_epic|epic[a-z_]*):.*savanna",
+   "epic_savanna"
+  ],
+  [
+   "^(mr_epic_structuresvillages|tradewind_epic|epic[a-z_]*):.*snow",
+   "epic_snowy"
+  ],
+  [
+   "^(mr_epic_structuresvillages|tradewind_epic|epic[a-z_]*):.*taiga",
+   "epic_taiga"
+  ]
+ ],
+ "structure_note": "Epic villages ship as datapack tradewind_epic:large/village_<biome> (tools/epic-villages); chinese:village_chinese and joshie:village_ocean (tidal-towns) have their own styles.",
+ "pool": [
+  [
+   "^chinese:village/|chinese:village/",
+   "suzhou"
+  ],
+  [
+   "joshie:village/ocean",
+   "tidal_ocean"
+  ],
+  [
+   "tradewind_epic:village/plains",
+   "epic_plains"
+  ],
+  [
+   "tradewind_epic:village/desert",
+   "epic_desert"
+  ],
+  [
+   "tradewind_epic:village/savanna",
+   "epic_savanna"
+  ],
+  [
+   "tradewind_epic:village/snowy",
+   "epic_snowy"
+  ],
+  [
+   "tradewind_epic:village/taiga",
+   "epic_taiga"
+  ],
+  [
+   "ctov:village/beach",
+   "ctov_beach"
+  ],
+  [
+   "ctov:village/(desert|desert_oasis)",
+   "ctov_desert"
+  ],
+  [
+   "ctov:village/(mesa|mesa_fortified)",
+   "ctov_mesa"
+  ],
+  [
+   "ctov:village/(jungle|jungle_tree)",
+   "ctov_jungle"
+  ],
+  [
+   "ctov:village/(swamp|swamp_fortified)",
+   "ctov_swamp"
+  ],
+  [
+   "ctov:village/(mountain|mountain_alpine)",
+   "ctov_mountain"
+  ],
+  [
+   "ctov:village/(taiga|taiga_fortified|christmas|halloween)",
+   "ctov_taiga"
+  ],
+  [
+   "ctov:village/(savanna|savanna_na)",
+   "ctov_savanna"
+  ],
+  [
+   "ctov:village/snowy",
+   "ctov_snowy"
+  ],
+  [
+   "ctov:village/",
+   "ctov_plains"
+  ],
+  [
+   "village/desert",
+   "desert"
+  ],
+  [
+   "village/savanna",
+   "savanna"
+  ],
+  [
+   "village/snowy",
+   "snowy"
+  ],
+  [
+   "village/taiga",
+   "taiga"
+  ],
+  [
+   "village/plains",
+   "plains"
+  ]
+ ],
+ "biome": [
+  {
+   "match": "desert",
+   "style": "desert",
+   "mods": {
+    "ctov": "ctov_desert"
+   }
+  },
+  {
+   "match": "badlands|mesa",
+   "style": "desert",
+   "mods": {
+    "ctov": "ctov_mesa"
+   }
+  },
+  {
+   "match": "savanna",
+   "style": "savanna"
+  },
+  {
+   "match": "swamp|mangrove",
+   "style": "taiga",
+   "mods": {
+    "ctov": "ctov_swamp"
+   }
+  },
+  {
+   "match": "jungle|bamboo",
+   "style": "savanna",
+   "mods": {
+    "ctov": "ctov_jungle"
+   }
+  },
+  {
+   "match": "beach|stony_shore",
+   "style": "plains",
+   "mods": {
+    "ctov": "ctov_beach"
+   }
+  },
+  {
+   "match": "snow|frozen|ice|grove",
+   "style": "snowy"
+  },
+  {
+   "match": "taiga|peak|windswept|stony",
+   "style": "taiga",
+   "mods": {
+    "ctov": "ctov_mountain"
+   }
+  }
+ ]
+}

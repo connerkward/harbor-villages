@@ -1,0 +1,19 @@
+{
+  "structures": [
+    {
+      "structure": "tradewind_harbor_villages:port_town",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "salt": 1347263081,
+    "spacing": 14,
+    "separation": 9,
+    "locate_offset": [
+      0,
+      0,
+      0
+    ]
+  }
+}

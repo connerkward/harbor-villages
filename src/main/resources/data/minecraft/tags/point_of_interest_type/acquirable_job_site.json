@@ -1,0 +1,6 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "tradewind_harbor_villages:shipwright", "required": false }
+  ]
+}

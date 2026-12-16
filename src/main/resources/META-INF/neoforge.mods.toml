@@ -1,0 +1,71 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "MIT"
+issueTrackerURL = "https://github.com/connerkward/harbor-villages/issues"
+
+[[mods]]
+modId = "tradewind_harbor_villages"
+version = "${version}"
+displayName = "Create Atmospherics: Harbor Villages"
+displayURL = "https://github.com/connerkward/harbor-villages"
+authors = "Conner Ward"
+description = '''
+Water-connected harbor villages: ports sized to the water they sit on, waterfront buildings, port towns and a Shipwright villager. Built from vanilla blocks.
+'''
+
+[[mixins]]
+config = "tradewind_harbor_villages.mixins.json"
+
+[[dependencies.tradewind_harbor_villages]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.0,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.tradewind_harbor_villages]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1,1.22)"
+ordering = "NONE"
+side = "BOTH"
+
+# Optional: when Caravan Roads is present, tradewind_harbor_villages publishes its maritime graph into the shared graph
+# (port villages marked water-adjacent, water routes become WATER edges; see caravan-roads/docs/GRAPH_CONTRACT.md).
+[[dependencies.tradewind_harbor_villages]]
+modId = "tradewind_caravan_roads"
+type = "optional"
+versionRange = "[2.0,)"
+ordering = "AFTER"
+side = "BOTH"
+
+# Optional: with Guard Villagers present, a freshly placed (non-ruined) port spawns guards (PortGuards).
+[[dependencies.tradewind_harbor_villages]]
+modId = "guardvillagers"
+type = "optional"
+versionRange = "[2.4.13,)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.tradewind_harbor_villages]]
+    modId="tradewind_currency"
+    type="optional"
+    versionRange="[0.1.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+# Optional: Atmospherics tells us which water is open sea (ice never freezes the sea lanes; see OpenSeaGuard).
+[[dependencies.tradewind_harbor_villages]]
+modId = "aeronauticswinds"
+type = "optional"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "BOTH"
+
+# Optional: Small Ships enables the Shipwright villager and the moored ship at the spawn harbor.
+[[dependencies.tradewind_harbor_villages]]
+modId = "smallships"
+type = "optional"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "BOTH"

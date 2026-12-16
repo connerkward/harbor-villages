@@ -1,0 +1,29 @@
+{
+ "id": "tradewind:ctov_mesa",
+ "family": "ctov",
+ "biome": "mesa mesa_fortified",
+ "note": "",
+ "roles": {
+  "wood": "spruce",
+  "planks": "spruce_planks",
+  "log": "spruce_log",
+  "stripped_log": "stripped_spruce_log",
+  "stairs": "spruce_stairs",
+  "slab": "spruce_slab",
+  "fence": "spruce_fence",
+  "door": "spruce_door",
+  "trapdoor": "spruce_trapdoor",
+  "stone": "cut_red_sandstone",
+  "stone_aged": "smooth_red_sandstone",
+  "stone_alt": "orange_terracotta",
+  "stone_stairs": "smooth_red_sandstone_stairs",
+  "stone_slab": "cut_red_sandstone_slab",
+  "wall": "red_sandstone_wall",
+  "path": "dirt_path",
+  "ground": "red_sand",
+  "roof": "spruce_stairs",
+  "roof_slab": "spruce_slab",
+  "accent": "orange_terracotta",
+  "light": "lantern"
+ }
+}

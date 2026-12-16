@@ -1,0 +1,29 @@
+{
+ "id": "tradewind:plains",
+ "family": "vanilla",
+ "biome": "plains",
+ "note": "",
+ "roles": {
+  "wood": "oak",
+  "planks": "oak_planks",
+  "log": "oak_log",
+  "stripped_log": "stripped_oak_log",
+  "stairs": "oak_stairs",
+  "slab": "oak_slab",
+  "fence": "oak_fence",
+  "door": "oak_door",
+  "trapdoor": "oak_trapdoor",
+  "stone": "cobblestone",
+  "stone_aged": "mossy_cobblestone",
+  "stone_alt": "andesite",
+  "stone_stairs": "cobblestone_stairs",
+  "stone_slab": "cobblestone_slab",
+  "wall": "cobblestone_wall",
+  "path": "dirt_path",
+  "ground": "grass_block",
+  "roof": "oak_stairs",
+  "roof_slab": "oak_slab",
+  "accent": "light_gray_terracotta",
+  "light": "torch"
+ }
+}

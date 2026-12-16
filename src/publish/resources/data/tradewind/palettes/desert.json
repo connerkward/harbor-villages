@@ -1,0 +1,29 @@
+{
+ "id": "tradewind:desert",
+ "family": "vanilla",
+ "biome": "desert",
+ "note": "vanilla desert houses have no planks at all (sandstone walls, jungle fence); jungle is the wood we use for decks/doors",
+ "roles": {
+  "wood": "jungle",
+  "planks": "jungle_planks",
+  "log": "jungle_log",
+  "stripped_log": "stripped_jungle_log",
+  "stairs": "jungle_stairs",
+  "slab": "jungle_slab",
+  "fence": "jungle_fence",
+  "door": "jungle_door",
+  "trapdoor": "jungle_trapdoor",
+  "stone": "smooth_sandstone",
+  "stone_aged": "cut_sandstone",
+  "stone_alt": "cut_sandstone",
+  "stone_stairs": "smooth_sandstone_stairs",
+  "stone_slab": "smooth_sandstone_slab",
+  "wall": "sandstone_wall",
+  "path": "smooth_sandstone",
+  "ground": "sand",
+  "roof": "smooth_sandstone_stairs",
+  "roof_slab": "smooth_sandstone_slab",
+  "accent": "cut_sandstone",
+  "light": "torch"
+ }
+}
