@@ -31,6 +31,10 @@ public abstract class VillagerGoalPackagesMixin {
         if (profession != VillagerProfession.FISHERMAN) {
             return;
         }
+        // The standalone Working Fisherman mod owns this behaviour now; never run both.
+        if (net.neoforged.fml.ModList.get() != null && net.neoforged.fml.ModList.get().isLoaded("tradewind_working_fisherman")) {
+            return;
+        }
 
         ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> original = cir.getReturnValue();
         ImmutableList.Builder<Pair<Integer, ? extends BehaviorControl<? super Villager>>> updated = ImmutableList.builder();
