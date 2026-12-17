@@ -17,6 +17,7 @@ class RazedHarborTest {
             public double share() { return 1.0; }
             public Pattern ids() { return Pattern.compile(".*"); }
             public double camp() { return 0; }
+            public double portFactor() { return 1.0; }   // lib 0.6.0+ razes port towns less by default; this test is about the owner flag
         });
     }
 

@@ -338,8 +338,9 @@ public final class RiverMill {
                         BlockPos in = at(rot, mir, origin, 2, 1), tail = at(rot, mir, origin, 11, 1);
                         if (wet < 9 || !snap.isRiver(in.getX(), in.getZ()) || snap.waterDepth(in.getX(), in.getZ()) < 2
                                 || !snap.isRiver(tail.getX(), tail.getZ()) || snap.waterDepth(tail.getX(), tail.getZ()) < 2) { why[0]++; continue; }
-                        // 2. leat and house x0..12, z2..10: dry bank with natural top within S-1..S+3 (floor at S; cut above, fill below),
-                        //    or shallow river margin (filled)
+                        // 2. leat and house x0..12, z2..10: dry bank with natural top within S-4..S+6, or shallow river margin (filled), on 75% of the
+                        //    columns. How much water the house may take is not a ratio: step 6 below requires the river to stay passable for the
+                        //    boats its own size carries (0.7.10; 0.7.7 only looked at the wall row).
                         int ok = 0, n = 0;
                         double cut = 0;
                         for (int lx = 0; lx <= 12; lx++)
@@ -382,14 +383,36 @@ public final class RiverMill {
         int tried = 0;
         for (Cand c : cands) {
             if (tried++ > 60) break;
-            BoundingBox wb = box(c.rot(), c.mir(), c.origin(), 0, 2, 12, 2);   // the river wall stands on the bank; nothing is built in the river itself
-            List<ChannelGuard.Box> fp = List.of(new ChannelGuard.Box(wb.minX(), wb.minZ(), wb.maxX(), wb.maxZ()));
-            ChannelGuard.Verdict v = ChannelGuard.check(snap::waterDepth, fp, PortManager.CHANNEL_STEP, PortManager.CHANNEL_MARGIN, 2);
-            if (!v.blocks()) v = ChannelGuard.check(snap::waterDepth, fp, 1, PortManager.CHANNEL_MARGIN, 1, 1);
+            ChannelGuard.Verdict v = passability(snap, c.rot(), c.mir(), c.origin(), c.surface());
             if (v.blocks()) { why[6]++; continue; }
             return c;
         }
         return null;
+    }
+
+    /**
+     * The river must stay passable for the boats its own size carries (Conner MM-D592: "it should not block the passability of a river by
+     * Tradewind boats intended for that sized water body"). Boat sizes are the pack's: {@link WaterSolver#TIER} says which tier a water body
+     * of a given width and depth carries (T1 rowboat 4 x 2, T2 Small Ship 12 x 3, T3 Sable hull 24 x 5), {@link ChannelGuard#CORRIDOR} and
+     * {@link ChannelGuard#DEPTH} the clear strip that tier needs (3 x 1, 8 x 3, 24 x 5: beam plus clearance, draft). The water the house
+     * fills is every water column of its whole box (all of x 0..12, z 2..11, not the wall row alone); the check runs on the real snapshot
+     * over a 48 block margin and fails when the fill cuts the river's through route or narrows it below that corridor. The river's own
+     * tier is read from the cross-section at the wheel (water cells away from the bank from local row 1 outward, deepest column).
+     */
+    static ChannelGuard.Verdict passability(Snap snap, Rotation rot, Mirror mir, BlockPos origin, int surface) {
+        int width = 0, depth = 0;
+        for (int lz = 1; lz >= -80; lz--) {
+            BlockPos c = at(rot, mir, origin, CX, lz);
+            if (!snap.isWater(c.getX(), c.getZ())) break;
+            width++; depth = Math.max(depth, snap.waterDepth(c.getX(), c.getZ()));
+        }
+        int tier = Math.max(1, WaterSolver.tierOf(width, depth));
+        BoundingBox fb = box(rot, mir, origin, 0, 2, 12, 11);
+        List<ChannelGuard.Box> fp = List.of(new ChannelGuard.Box(fb.minX(), fb.minZ(), fb.maxX(), fb.maxZ()));
+        ChannelGuard.Verdict v = new ChannelGuard.Verdict(0, 0, "clear");
+        if (tier >= 2) v = ChannelGuard.check(snap::waterDepth, fp, PortManager.CHANNEL_STEP, PortManager.CHANNEL_MARGIN, tier, tier);
+        if (!v.blocks()) v = ChannelGuard.check(snap::waterDepth, fp, 1, PortManager.CHANNEL_MARGIN, 1, 1);
+        return v;
     }
 
     /**

@@ -26,7 +26,13 @@ final class PortTownSite {
     static final int MAX_CANDIDATES = 6;
 
     /** A site: the land point, the quarter turn (0 +z, 1 -x, 2 -z, 3 +x = Rotation.NONE, CLOCKWISE_90, CLOCKWISE_180, COUNTERCLOCKWISE_90) toward the water, and its score (lower is better). */
-    record Cand(int x, int z, int dir, int shore, int range, double score) {}
+    record Cand(int x, int z, int dir, int shore, int range, double score, boolean river, boolean shelf) {
+        Cand(int x, int z, int dir, int shore, int range, double score) { this(x, z, dir, shore, range, score, false, false); }
+        Cand(int x, int z, int dir, int shore, int range, double score, boolean river) { this(x, z, dir, shore, range, score, river, false); }
+        /** A shelving bank (a river, or the sea with portTownSeaShelf, MM-D556 Q272 A): water in front probed from {@link #RIVER_NEAR_FROM} past the
+         *  shoreline and the berth's first {@link #RIVER_SHALLOW_ROWS} rows only {@link #RIVER_SHALLOW_DEPTH} deep. */
+        boolean shelving() { return river || shelf; }
+    }
 
     static final int[][] DIR = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
 
@@ -42,7 +48,9 @@ final class PortTownSite {
     /** Shore probe step. APPROXIMATION: was 2 blocks from 8 (17 samples/dir); now 4 (9/dir). PortTown.exactShore re-probes the winner at 1 block. */
     static final int SHORE_STEP = 4;
 
-    static List<Cand> scan(IntBinaryOperator top, int sea, int cx, int cz, int radius, int maxRange) {
+    static List<Cand> scan(IntBinaryOperator top, int sea, int cx, int cz, int radius, int maxRange) { return scan(top, sea, cx, cz, radius, maxRange, false); }
+
+    static List<Cand> scan(IntBinaryOperator top, int sea, int cx, int cz, int radius, int maxRange, boolean shelf) {
         List<Cand> out = new ArrayList<>();
         // Cheapest tests first, each failing the point as early as possible: ground height (1 sample), shore per direction
         // (<= 9), deep water ahead (<= 12, early exit), and only then the pad range (9 samples).
@@ -55,13 +63,13 @@ final class PortTownSite {
                 for (int d = 0; d < 4; d++) {
                     int shore = shoreDistance(top, sea, x, z, d);
                     if (shore < MIN_SHORE) continue;
-                    if (!deepAhead(top, sea, x, z, d, shore)) continue;
+                    if (!deepAhead(top, sea, x, z, d, shore, shelf)) continue;
                     if (bestD < 0 || shore < bestShore) { bestD = d; bestShore = shore; }
                 }
                 if (bestD < 0) continue;
                 int range = padRange(top, x, z);
                 if (range > maxRange) continue;
-                out.add(new Cand(x, z, bestD, bestShore, range, bestShore + range * 3.0 + Math.hypot(dx, dz) * 0.1));
+                out.add(new Cand(x, z, bestD, bestShore, range, bestShore + range * 3.0 + Math.hypot(dx, dz) * 0.1, false, shelf));
             }
         }
         out.sort(Comparator.comparingDouble(Cand::score));
@@ -95,57 +103,216 @@ final class PortTownSite {
 
     static final int COARSE_GRID = 32;
 
+    /** The sea only (see {@link #coarse(Water, Water, int, int, int)}). */
+    static Cand coarse(Water water, int cx, int cz, int radius) { return coarse(water, null, cx, cz, radius); }
+
+    /** A river site is ranked behind any sea site of the same cell (MM-D547: rivers are allowed, the sea is preferred). */
+    static final double RIVER_PENALTY = 1000;
+
     /**
-     * Biome-only site of a cell: land points on a 32-block grid within radius of (cx, cz) with water (ocean/river/beach biome) 16..64 blocks out
-     * along one of four directions and again 32 blocks beyond it (a large body). Best = nearest water, then nearest the centre. At most 25 x 21
-     * biome lookups, no height samples. The returned shore is the coarse (16-block) estimate.
+     * Biome-only site of a cell: land points on a 32-block grid within radius of (cx, cz) with water (ocean biome, or river biome when
+     * {@code river} is given; beach and shore biomes do not count) 16..64 blocks out
+     * along one of four directions and again 32 blocks beyond it (a large body). Best = nearest water, then nearest the centre; a river site only
+     * wins when the cell has no sea site. At most 2 x 25 x 21 biome lookups, no height samples. The returned shore is the coarse (16-block) estimate.
      */
-    static Cand coarse(Water water, int cx, int cz, int radius) {
+    static Cand coarse(Water ocean, Water river, int cx, int cz, int radius) {
         Cand best = null;
-        for (int dx = -radius; dx <= radius; dx += COARSE_GRID)
-            for (int dz = -radius; dz <= radius; dz += COARSE_GRID) {
-                int x = cx + dx, z = cz + dz;
-                if (water.at(x, z)) continue;
-                for (int d = 0; d < 4; d++) {
-                    for (int t = 16; t <= 64; t += 16) {
-                        if (!water.at(x + DIR[d][0] * t, z + DIR[d][1] * t)) continue;
-                        if (water.at(x + DIR[d][0] * (t + 32), z + DIR[d][1] * (t + 32))) {
-                            double score = t + Math.hypot(dx, dz) * 0.1;
-                            if (best == null || score < best.score()) best = new Cand(x, z, d, t, 0, score);
+        for (int kind = 0; kind < (river == null ? 1 : 2); kind++) {
+            Water water = kind == 0 ? ocean : river;
+            for (int dx = -radius; dx <= radius; dx += COARSE_GRID)
+                for (int dz = -radius; dz <= radius; dz += COARSE_GRID) {
+                    int x = cx + dx, z = cz + dz;
+                    if (water.at(x, z)) continue;
+                    for (int d = 0; d < 4; d++) {
+                        for (int t = 16; t <= 64; t += 16) {
+                            if (!water.at(x + DIR[d][0] * t, z + DIR[d][1] * t)) continue;
+                            if (water.at(x + DIR[d][0] * (t + 32), z + DIR[d][1] * (t + 32))) {
+                                double score = t + Math.hypot(dx, dz) * 0.1 + (kind == 1 ? RIVER_PENALTY : 0);
+                                if (best == null || score < best.score()) best = new Cand(x, z, d, t, 0, score, kind == 1);
+                            }
+                            break;
                         }
-                        break;
                     }
                 }
-            }
+        }
         return best;
     }
 
-    /** Fine siting around a coarse site along its own direction only: the site itself and 4 points 12 blocks around it, first that passes. At most 5 x 31 height lookups. Null if none. */
-    static Cand fine(IntBinaryOperator top, int sea, Cand c, int maxRange) {
-        int[][] off = {{0, 0}, {12, 0}, {-12, 0}, {0, 12}, {0, -12}};
+    /** Pad offsets (blocks, along the shore axis) tried for a river site: the bank is only steep enough for a berth in places, so the search slides along it. */
+    static final int RIVER_SLIDE = 8, RIVER_SLIDES = 4;
+
+    static Cand fine(IntBinaryOperator top, int sea, Cand c, int maxRange) { return fine(top, sea, c, maxRange, p -> true); }
+
+    /**
+     * Fine siting around a coarse site along its own direction only: the site itself and 4 points 12 blocks around it (a river site: the site and
+     * {@link #RIVER_SLIDES} points {@link #RIVER_SLIDE} blocks apart each way along the bank), first that passes the cheap tests and {@code accept}
+     * (the caller's exact shore / berth / body test). Null if none.
+     */
+    static Cand fine(IntBinaryOperator top, int sea, Cand c, int maxRange, java.util.function.Predicate<Cand> accept) {
+        int[][] off;
+        if (c.river()) {
+            off = new int[1 + 2 * RIVER_SLIDES][];
+            off[0] = new int[]{0, 0};
+            int sx = -DIR[c.dir()][1], sz = DIR[c.dir()][0];
+            for (int k = 1; k <= RIVER_SLIDES; k++) {
+                off[2 * k - 1] = new int[]{sx * RIVER_SLIDE * k, sz * RIVER_SLIDE * k};
+                off[2 * k] = new int[]{-sx * RIVER_SLIDE * k, -sz * RIVER_SLIDE * k};
+            }
+        } else off = new int[][]{{0, 0}, {12, 0}, {-12, 0}, {0, 12}, {0, -12}};
         for (int[] o : off) {
             int x = c.x() + o[0], z = c.z() + o[1];
             int h = top.applyAsInt(x, z);
             if (h < sea || h > sea + 10) continue;
             int shore = shoreDistance(top, sea, x, z, c.dir());
-            if (shore < MIN_SHORE || !deepAhead(top, sea, x, z, c.dir(), shore)) continue;
+            if (shore < MIN_SHORE) continue;
+            // a river site's body (width and length) is judged by the caller's accept (riverBody); here only the water in front
+            if (c.river() ? !waterNear(top, sea, x, z, c.dir(), shore, true) : !deepAhead(top, sea, x, z, c.dir(), shore, c.shelf())) continue;
             int range = padRange(top, x, z);
             if (range > maxRange) continue;
-            return new Cand(x, z, c.dir(), shore, range, shore + range * 3.0);
+            Cand f = new Cand(x, z, c.dir(), shore, range, shore + range * 3.0, c.river(), c.shelf());
+            if (accept.test(f)) return f;
         }
         return null;
     }
 
     /** Water in front: 3 columns across, 3..18 out past the shore, at least 4 deep; and a large body: 2 of 3 columns 30..60 out below sea - 3. */
-    static boolean deepAhead(IntBinaryOperator top, int sea, int x, int z, int dir, int shore) {
-        int sx = -DIR[dir][1], sz = DIR[dir][0];
-        for (int t = shore + 3; t <= shore + 18; t += 5)
-            for (int s = -10; s <= 10; s += 10)
-                if (top.applyAsInt(x + DIR[dir][0] * t + sx * s, z + DIR[dir][1] * t + sz * s) > sea - 4) return false;
+    static boolean deepAhead(IntBinaryOperator top, int sea, int x, int z, int dir, int shore) { return deepAhead(top, sea, x, z, dir, shore, false); }
+
+    /** As above; {@code shelf}: the water in front is probed from {@link #RIVER_NEAR_FROM} past the shoreline (a beach shelves; MM-D556 Q272 A). */
+    static boolean deepAhead(IntBinaryOperator top, int sea, int x, int z, int dir, int shore, boolean shelf) {
+        if (!waterNear(top, sea, x, z, dir, shore, shelf)) return false;
         int deep = 0;
         for (int t = shore + 30; t <= shore + 60; t += 15)
             if (top.applyAsInt(x + DIR[dir][0] * t, z + DIR[dir][1] * t) < sea - 3) deep++;
         return deep >= 2;
+    }
+
+    /**
+     * MM-D556 Q272 A wide fine search of a sea cell (portTownSeaShelf): every point of the cell's {@link #GRID}-block grid within {@code radius} of
+     * (cx, cz), nearest the coarse site first (ties: grid order), the coarse site's direction first, then the others; shelving water rules. First
+     * point that passes the cheap tests and {@code accept}, or null.
+     */
+    static Cand wide(IntBinaryOperator top, int sea, Cand coarse, int cx, int cz, int radius, int maxRange, java.util.function.Predicate<Cand> accept) {
+        List<int[]> pts = new ArrayList<>();
+        for (int dx = -radius; dx <= radius; dx += GRID)
+            for (int dz = -radius; dz <= radius; dz += GRID) pts.add(new int[]{cx + dx, cz + dz});
+        pts.sort(Comparator.comparingLong(p -> (long) (p[0] - coarse.x()) * (p[0] - coarse.x()) + (long) (p[1] - coarse.z()) * (p[1] - coarse.z())));
+        for (int[] p : pts) {
+            int x = p[0], z = p[1];
+            int h = top.applyAsInt(x, z);
+            if (h < sea || h > sea + 10) continue;
+            int range = -1;
+            for (int k = 0; k < 4; k++) {
+                int d = (coarse.dir() + k) & 3;
+                int shore = shoreDistance(top, sea, x, z, d);
+                if (shore < MIN_SHORE) continue;
+                if (!deepAhead(top, sea, x, z, d, shore, true)) continue;
+                if (range < 0) range = padRange(top, x, z);
+                if (range > maxRange) break;
+                Cand f = new Cand(x, z, d, shore, range, shore + range * 3.0, false, true);
+                if (accept.test(f)) return f;
+            }
+        }
+        return null;
+    }
+
+    /** Water in front: 3 columns across, 3..18 out past the shore, at least 4 deep. */
+    static boolean waterNear(IntBinaryOperator top, int sea, int x, int z, int dir, int shore) { return waterNear(top, sea, x, z, dir, shore, false); }
+
+    /** A river bank (or, with portTownSeaShelf, a beach) shelves, so the water in front is probed from {@link #RIVER_NEAR_FROM} past the shoreline instead of 3. */
+    static final int RIVER_NEAR_FROM = 8;
+
+    static boolean waterNear(IntBinaryOperator top, int sea, int x, int z, int dir, int shore, boolean river) {
+        int sx = -DIR[dir][1], sz = DIR[dir][0];
+        for (int t = shore + (river ? RIVER_NEAR_FROM : 3); t <= shore + 18; t += 5)
+            for (int s = -10; s <= 10; s += 10)
+                if (top.applyAsInt(x + DIR[dir][0] * t + sx * s, z + DIR[dir][1] * t + sz * s) > sea - 4) return false;
+        return true;
+    }
+
+    /** River sites (MM-D547): the channel is at least this wide (perpendicular to the flow) at the berth and keeps that width for at least this many blocks along the river. */
+    static final int RIVER_MIN_WIDTH = 30, RIVER_MIN_LENGTH = 96;
+    /** Stations along the river, every RIVER_STEP blocks either side of the berth line, and the sample step / reach of one cross-channel scan. */
+    static final int RIVER_STEP = 16, RIVER_SCAN_STEP = 4, RIVER_SCAN_REACH = 40;
+
+    /**
+     * Replaces {@link #deepAhead} for a river site (a big river instead of open sea). The dock at (x, z) faces {@code dir} with the shore
+     * {@code shore} out; the river flows across that line. At stations every {@link #RIVER_STEP} blocks, {@link #RIVER_MIN_LENGTH}/2 either side of the
+     * berth line, the cross-channel water span (columns below sea - 1) is measured and the channel centre followed (so a meander is tracked); the
+     * span, corrected for a diagonal flow (divided by sqrt(1 + slope^2), slope from the centre line), must be at least {@link #RIVER_MIN_WIDTH} at every
+     * station, and the centre column at least 4 deep. A pond, an oxbow, a creek or a shallow flat fails; so does a river that narrows or ends.
+     */
+    static boolean riverBody(IntBinaryOperator top, int sea, int x, int z, int dir, int shore) {
+        int dx = DIR[dir][0], dz = DIR[dir][1], fx = -dz, fz = dx;   // d = across the channel, f = along the flow axis
+        int n = RIVER_MIN_LENGTH / 2 / RIVER_STEP;                    // stations per side
+        double[] centre = new double[2 * n + 1];
+        double[] span = new double[2 * n + 1];
+        for (int side = 0; side < 2; side++) {
+            double pivot = shore + 15;                                // inside the water ahead of the dock (waterNear)
+            for (int k = 0; k <= n; k++) {
+                if (k == 0 && side == 1) continue;
+                int o = (side == 0 ? 1 : -1) * k * RIVER_STEP;
+                int bx = x + fx * o, bz = z + fz * o;
+                int p = (int) Math.round(pivot);
+                if (top.applyAsInt(bx + dx * p, bz + dz * p) > sea - 4) return false;
+                int near = 0, far = 0;
+                while (near < RIVER_SCAN_REACH && top.applyAsInt(bx + dx * (p - near - RIVER_SCAN_STEP), bz + dz * (p - near - RIVER_SCAN_STEP)) < sea - 1) near += RIVER_SCAN_STEP;
+                while (far < RIVER_SCAN_REACH && top.applyAsInt(bx + dx * (p + far + RIVER_SCAN_STEP), bz + dz * (p + far + RIVER_SCAN_STEP)) < sea - 1) far += RIVER_SCAN_STEP;
+                int idx = n + (side == 0 ? k : -k);
+                span[idx] = near + far + RIVER_SCAN_STEP;
+                pivot = p + (far - near) / 2.0;
+                centre[idx] = pivot;
+            }
+        }
+        for (int i = 0; i < span.length; i++) {
+            int a = Math.max(0, i - 1), b = Math.min(span.length - 1, i + 1);
+            double slope = (centre[b] - centre[a]) / ((b - a) * (double) RIVER_STEP);
+            if (span[i] / Math.sqrt(1 + slope * slope) < RIVER_MIN_WIDTH) return false;
+        }
+        return true;
+    }
+
+    /** The berth must have water at least this deep and this wide (porttown-fix 2026-12-16). */
+    static final int MIN_BERTH_DEPTH = 4, MIN_BERTH_WIDTH = 6;
+
+    /**
+     * Water in the dock berth box (dock-local x0..x0+w-1, z0..z0+d-1): the box is at least {@link #MIN_BERTH_WIDTH} wide and every sampled
+     * column (every 2nd, plus both far edges) has its floor at most {@code sea - MIN_BERTH_DEPTH}, i.e. water at least 4 deep.
+     */
+    static boolean berthDeep(IntBinaryOperator topLocal, int sea, int x0, int z0, int w, int d) { return berthDeep(topLocal, sea, x0, z0, w, d, 0); }
+
+    /** A river bank shelves: the first rows of the berth box (next to the quay) need only be water at least this deep (2), the rest the full {@link #MIN_BERTH_DEPTH}. */
+    static final int RIVER_SHALLOW_ROWS = 4, RIVER_SHALLOW_DEPTH = 2;
+
+    /** As above; the first {@code shallowRows} rows (z0 .. z0 + shallowRows - 1, the ones nearest the shore) only need water {@link #RIVER_SHALLOW_DEPTH} deep. */
+    static boolean berthDeep(IntBinaryOperator topLocal, int sea, int x0, int z0, int w, int d, int shallowRows) {
+        if (w < MIN_BERTH_WIDTH || d < 1) return false;
+        for (int i = 0; ; i += 2) {
+            int x = Math.min(x0 + i, x0 + w - 1);
+            for (int j = 0; ; j += 2) {
+                int z = Math.min(z0 + j, z0 + d - 1);
+                int need = z - z0 < shallowRows ? RIVER_SHALLOW_DEPTH : MIN_BERTH_DEPTH;
+                if (topLocal.applyAsInt(x, z) > sea - need) return false;
+                if (z == z0 + d - 1) break;
+            }
+            if (x == x0 + w - 1) break;
+        }
+        return true;
+    }
+
+    /**
+     * The dock berth box of a pad, sampled the way {@code PortTown.berthOk} does through the town frame (dock origin = the shoreline point minus the
+     * rotated (sx / 2, shoreZ)), for the pad search before any layout exists.
+     */
+    static boolean berthOnPad(IntBinaryOperator top, int sea, Cand pad, int shore, int sx, int shoreZ, int bx, int bz, int bw, int bd) {
+        int shallow = pad.shelving() ? RIVER_SHALLOW_ROWS : 0;
+        net.minecraft.world.level.block.Rotation rot = PortTown.TURNS[pad.dir()];
+        net.minecraft.core.BlockPos mid = net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.transform(new net.minecraft.core.BlockPos(sx / 2, 0, shoreZ), net.minecraft.world.level.block.Mirror.NONE, rot, net.minecraft.core.BlockPos.ZERO);
+        int ox = pad.x() + DIR[pad.dir()][0] * shore - mid.getX(), oz = pad.z() + DIR[pad.dir()][1] * shore - mid.getZ();
+        return berthDeep((lx, lz) -> {
+            net.minecraft.core.BlockPos w = net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.transform(new net.minecraft.core.BlockPos(lx, 0, lz), net.minecraft.world.level.block.Mirror.NONE, rot, net.minecraft.core.BlockPos.ZERO);
+            return top.applyAsInt(ox + w.getX(), oz + w.getZ());
+        }, sea, bx, bz, bw, bd, shallow);
     }
 
     // ---- placement grid and thinning ----

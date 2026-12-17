@@ -1,6 +1,7 @@
 package io.github.connerkward.ports;
 
 import com.mojang.logging.LogUtils;
+import net.minecraft.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -13,6 +14,8 @@ import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Glue for {@link ArchipelagoPlan} (MM-188), behind {@link PortsConfig#ARCHIPELAGO_STOPS_ENABLED} (default off).
@@ -23,8 +26,10 @@ import java.util.List;
  *       16x16 cell (the {@code ArchipelagoPlan.Params} cell), never a chunk load or generation.</li>
  *   <li><b>Routes:</b> the ports-mod WATER edges in {@link PortSavedData} (VERIFIED routes between two PLACED ports), in
  *       order per route.</li>
- *   <li><b>Run once per world:</b> at server start, guarded by {@link ArchipelagoSavedData#generated}; the resulting
- *       stops are stored there and a one-line summary is logged.</li>
+ *   <li><b>Once per route:</b> at each server start, the WATER routes not yet in
+ *       {@link ArchipelagoSavedData#plannedRoutes} are planned and their stops appended; a one-line summary is logged.
+ *       Ports and their routes appear as the world generates, so a fresh world has none at its first start and gains
+ *       them at later starts. Routes skipped at the sample cap stay unplanned and are tried again next start.</li>
  * </ul>
  *
  * With the flag off every entry point returns before reading or writing anything.
@@ -35,7 +40,7 @@ public final class ArchipelagoGlue {
     /**
      * Hard sampling cap per world start: 4,096 cells (a 64x64 cell square, or an equivalent long corridor).
      * {@code getBaseHeight} builds a NoiseChunk per call and costs roughly 1 ms (see {@link WaterSolver}), so this bounds
-     * the server-start work to a few seconds even if the WATER edges span the whole world; routes whose endpoint/polyline
+     * the work (on a background thread since MM-321) even if the WATER edges span the whole world; routes whose endpoint/polyline
      * box does not fit in what is left of the budget are skipped (and logged) rather than sampled.
      */
     static final int MAX_SAMPLES = 4096;
@@ -55,34 +60,72 @@ public final class ArchipelagoGlue {
         ensurePlanned(e.getServer());
     }
 
-    /** Make the plan once per world if it has not been made yet. */
+    /** One plan at a time; set on the server thread, cleared when its result has been applied (or it failed). */
+    private static final AtomicBoolean RUNNING = new AtomicBoolean();
+
+    /**
+     * Plan the WATER routes this world has not planned yet (none on a fresh world's first start). The route snapshot is
+     * taken here on the server thread; sampling ({@code getBaseHeight} up to {@link #MAX_SAMPLES} times, ~18.7 s measured
+     * on the gen7 world, MM-321) and planning run on {@code Util.backgroundExecutor()} like {@link PortManager}'s
+     * evaluation, and the result is applied back on the server thread. Nothing reads the stops before placement exists
+     * (MM-188), so a plan that lands a few seconds after start changes nothing else.
+     */
     public static void ensurePlanned(MinecraftServer server) {
         if (!enabled()) return;
+        if (!RUNNING.compareAndSet(false, true)) return;
         ServerLevel level = server.overworld();
         ArchipelagoSavedData data = ArchipelagoSavedData.get(level);
-        if (data.generated) return;
+        List<PortSavedData.Route> all = waterRoutes(PortSavedData.get(level));
+        if (data.legacyPlanned) {
+            // A pre-MM-240 plan with stops: its routes are the ones present now; record them instead of resampling.
+            for (PortSavedData.Route r : all) data.plannedRoutes.add(ArchipelagoSavedData.routeId(r));
+            data.legacyPlanned = false;
+            data.setDirty();
+        }
+        List<PortSavedData.Route> todo = new ArrayList<>();
+        for (PortSavedData.Route r : all)
+            if (!data.plannedRoutes.contains(ArchipelagoSavedData.routeId(r))) todo.add(r);
+        if (todo.isEmpty()) {
+            RUNNING.set(false);
+            return;
+        }
 
+        int legBase = data.plannedRoutes.size();
         long t0 = System.currentTimeMillis();
-        Summary summary = plan(level, PortSavedData.get(level));
-        data.stops.clear();
-        data.stops.addAll(summary.stops());
-        data.generated = true;
-        data.setDirty();
-        LOG.info("[ports] archipelago plan: {} routes, {} stops ({} samples, {} routes skipped at the {}-sample cap, "
-                        + "{} unreachable legs, {} gaps, {} ms)",
-                summary.routes(), summary.stops().size(), summary.samples(), summary.skipped(), MAX_SAMPLES,
-                summary.unreachable(), summary.gaps(), System.currentTimeMillis() - t0);
+        CompletableFuture.supplyAsync(() -> plan(level, todo, legBase), Util.backgroundExecutor())
+                .whenComplete((summary, err) -> server.execute(() -> {
+                    try {
+                        if (err != null) {
+                            LOG.error("[ports] archipelago plan failed; routes stay unplanned until next start", err);
+                            return;
+                        }
+                        apply(level, summary, all.size(), System.currentTimeMillis() - t0);
+                    } finally {
+                        RUNNING.set(false);
+                    }
+                }));
     }
 
-    private record Summary(List<ArchipelagoPlan.Stop> stops, int routes, int skipped, int unreachable, int gaps,
-                           int samples) {}
+    /** Server thread: append the stops and mark the planned routes ({@link #RUNNING} keeps plans from overlapping). */
+    private static void apply(ServerLevel level, Summary summary, int routeCount, long ms) {
+        ArchipelagoSavedData data = ArchipelagoSavedData.get(level);
+        data.stops.addAll(summary.stops());
+        for (PortSavedData.Route r : summary.planned()) data.plannedRoutes.add(ArchipelagoSavedData.routeId(r));
+        if (!summary.planned().isEmpty()) data.setDirty();
+        LOG.info("[ports] archipelago plan: {} new of {} routes, {} new stops, {} stops in all ({} samples, {} routes "
+                        + "skipped at the {}-sample cap, {} unreachable legs, {} gaps, {} ms off the server thread)",
+                summary.planned().size(), routeCount, summary.stops().size(), data.stops.size(), summary.samples(),
+                summary.skipped(), MAX_SAMPLES, summary.unreachable(), summary.gaps(), ms);
+    }
+
+    private record Summary(List<ArchipelagoPlan.Stop> stops, List<PortSavedData.Route> planned, int skipped,
+                           int unreachable, int gaps, int samples) {}
 
     /**
      * Sample and plan every WATER edge independently: each route gets a land mask around its own polyline, so a separate
      * pair of ports anywhere in the world cannot inflate one rectangle. Stops are returned in absolute cell coordinates.
      */
-    static Summary plan(ServerLevel level, PortSavedData ports) {
-        List<PortSavedData.Route> routes = waterRoutes(ports);
+    static Summary plan(ServerLevel level, List<PortSavedData.Route> routes, int legBase) {
         ChunkGenerator gen = level.getChunkSource().getGenerator();
         RandomState rs = level.getChunkSource().randomState();
         int sea = gen.getSeaLevel();
@@ -92,6 +135,7 @@ public final class ArchipelagoGlue {
         int margin = (int) Math.ceil(params.searchRadius() / cell) + 2;
 
         List<ArchipelagoPlan.Stop> stops = new ArrayList<>();
+        List<PortSavedData.Route> planned = new ArrayList<>();
         int budget = MAX_SAMPLES, samples = 0, skipped = 0, unreachable = 0, gaps = 0;
         for (int route = 0; route < routes.size(); route++) {
             PortSavedData.Route r = routes.get(route);
@@ -119,11 +163,13 @@ public final class ArchipelagoGlue {
             ArchipelagoPlan.Result result = ArchipelagoPlan.plan(land, routePorts, params);
             unreachable += result.unreachableLegs().size();
             gaps += result.gaps().size();
+            int leg = legBase + planned.size();
             for (ArchipelagoPlan.Stop s : result.stops())
                 stops.add(new ArchipelagoPlan.Stop(s.landX() + originX, s.landZ() + originZ,
-                        s.waterX() + originX, s.waterZ() + originZ, s.island(), route));
+                        s.waterX() + originX, s.waterZ() + originZ, s.island(), leg));
+            planned.add(r);
         }
-        return new Summary(stops, routes.size(), skipped, unreachable, gaps, samples);
+        return new Summary(stops, planned, skipped, unreachable, gaps, samples);
     }
 
     /** The ports-mod WATER edges: VERIFIED routes whose both endpoints are PLACED ports (GRAPH_CONTRACT.md). */

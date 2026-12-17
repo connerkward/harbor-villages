@@ -67,4 +67,43 @@ class RiverMillTest {
         assertNull(run(snap(10, 10, true), why), java.util.Arrays.toString(why));
         assertTrue(why[3] > 0, java.util.Arrays.toString(why));
     }
+
+    /** River z in [z0, z0 + width), 2 deep (top block y62, bed y60), along the whole x axis; grass elsewhere. */
+    static RiverMill.Snap creek(int z0, int width) {
+        RiverMill.Snap s = new RiverMill.Snap(0, 0, 200, 220);
+        for (int z = 0; z < 220; z++)
+            for (int x = 0; x < 200; x++) {
+                int i = s.idx(x, z);
+                boolean wet = z >= z0 && z < z0 + width;
+                s.ws[i] = wet ? 63 : 64; s.of[i] = wet ? 61 : 64;
+                if (wet) { s.water.set(i); s.river.set(i); }
+            }
+        return s;
+    }
+
+    /** The mill with its wheel on river row wz (house south of it, rotation NONE): the house box z wz+1.. fills the river columns it covers. */
+    static ChannelGuard.Verdict mill(RiverMill.Snap s, int wz) {
+        return RiverMill.passability(s, net.minecraft.world.level.block.Rotation.NONE, net.minecraft.world.level.block.Mirror.NONE,
+                new net.minecraft.core.BlockPos(100 - RiverMill.CX, 62 - RiverMill.G, wz - 1), 62);
+    }
+
+    /** Conner MM-D592: a river mill may fill water only while the river stays passable for the boats its size carries (T1 rowboat: 3 wide, 1 deep). */
+    @Test
+    void aMillThatNarrowsARowboatRiverBelowItsLaneBlocks() {
+        // 4 wide river z100..103, wheel on row 101: the house fills 102 and 103, leaving 2 rows (< the 3 wide lane)
+        ChannelGuard.Verdict v = mill(creek(100, 4), 101);
+        assertTrue(v.blocks(), v.why());
+    }
+
+    @Test
+    void aMillThatLeavesTheLaneStays() {
+        // 7 wide river z100..106, wheel on row 103: the house fills 104..106, leaving 4 rows
+        ChannelGuard.Verdict v = mill(creek(100, 7), 103);
+        assertFalse(v.blocks(), v.why());
+    }
+
+    @Test
+    void aMillStandingOnlyOnTheBankNeverBlocks() {
+        assertFalse(mill(creek(100, 4), 103).blocks());
+    }
 }

@@ -49,7 +49,8 @@ public final class PortsConfig {
     public static final ModConfigSpec.BooleanValue HARBOUR_VILLAGE_INTEGRATE;
     public static final ModConfigSpec.BooleanValue HARBOUR_QUAY_WALLS;
     public static final ModConfigSpec.DoubleValue HARBOUR_QUAY_T1, HARBOUR_QUAY_T2, HARBOUR_QUAY_T3;
-    public static final ModConfigSpec.BooleanValue HARBOUR_QUARTER, INTEGRATED_PORT, PORT_TOWN, DOCK_TOWN;
+    public static final ModConfigSpec.BooleanValue HARBOUR_QUARTER, INTEGRATED_PORT, PORT_TOWN, DOCK_TOWN, PORT_TOWN_SEA_SHELF, PORT_TOWN_KEPT_WATER, RIVER_STAGE;
+    public static ModConfigSpec.ConfigValue<String> RIVER_QUAY_STYLE;
     // [placement] -- MM-D507 Q201 A/D/E + Q195 A: more villages get a harbour
     public static final ModConfigSpec.IntValue ANCHOR_RADIUS, ANNEX_MAX_GAP, PORT_TOWN_SCAN_RADIUS, PORT_TOWN_MAX_RANGE;
     public static final ModConfigSpec.BooleanValue ROUTELESS_PORTS, LAND_WATER_ANCHORS, ADOPT_WATER_VILLAGES;
@@ -260,6 +261,24 @@ public final class PortsConfig {
                 .defineInRange("portTownScanRadius", 64, 16, 64);
         PORT_TOWN_MAX_RANGE = b.comment("MM-D507 Q201 B: highest height range (blocks) over a port town's 24x24 pad; the town grades the rest.")
                 .defineInRange("portTownMaxRange", 6, 0, 16);
+        PORT_TOWN_SEA_SHELF = b.comment("MM-D556 Q272 A: sea port sites judged like river sites: water in front probed from 8 blocks past the shoreline (a beach shelves),",
+                        "the berth's first 4 rows only 2 deep (outer rows still 4), the whole 16-block grid of the cell searched (not 5 points round the biome site),",
+                        "towns thinned to 350 apart among confirmed sites only (not biome-only sites that fail), height budget 4000. false = the 0.7.3 sea rules.")
+                .define("portTownSeaShelf", true);
+        PORT_TOWN_KEPT_WATER = b.comment("MM-D556 Q273 A: a port town may face kept (older-world) water: the site search reads kept chunks' real ground (keepmask_ground.bin),",
+                        "and no piece, quay cell or fill is placed in a kept chunk (Tradewind Lib's keep veto then only refuses a town whose pieces touch one).",
+                        "false = kept chunks are read as the generator's terrain and the keep buffer applies in full.",
+                        "OFF by default (port-sites test 2026-12-17): new chunks beside kept water are blended down into it, which the generator's heights",
+                        "do not show, so a town planned there stood in the sea (1416,119: water between every row of houses). Needs a blend-aware height model.",
+                        "Tradewind Lib's keep veto exempts port towns only when its settings return KeepBuffer.PORT_TOWNS as keepFacingPattern.")
+                .define("portTownKeptWater", false);
+        RIVER_STAGE = b.comment("Conner 2026-12-17: a river port town gets a two-level quay instead of a dock head across the channel: the upper (street) quay",
+                        "a block higher, a lower berth along its face just over the water with a vertical stone face, fender piles, bollards, stairs up to the",
+                        "upper quay along the wall, a cart ramp, a slipway, and two berths (MM-D582) dug for ships, each with watermen's stairs and a crane. It reaches 3 blocks into",
+                        "the river and is left out where that would take more than a quarter of the channel. false = the dock head as before.")
+                .define("riverLandingStage", true);
+        RIVER_QUAY_STYLE = b.comment("The lower berth: \"stone\" (stone deck, timber where the crane works) or \"timber\" (plank deck on stone piers).")
+                .define("riverQuayStyle", "stone");
         b.pop();
 
         b.push("fisherman");

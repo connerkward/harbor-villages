@@ -148,4 +148,243 @@ class PortTownSiteTest {
         assertTrue(n[0] <= 25 * 21);
         assertNull(PortTownSite.coarse((x, z) -> false, 0, 0, 64));
     }
+
+    /** MM-D533 (Q241): a dock-only layout (0 buildings) or a handful of houses is not a harbor town. */
+    @Test void dockOnlyIsNotATown() {
+        org.junit.jupiter.api.Assertions.assertFalse(PortTown.viable(0, true, true));
+        org.junit.jupiter.api.Assertions.assertFalse(PortTown.viable(PortTown.MIN_BUILDINGS - 1, true, true));
+        org.junit.jupiter.api.Assertions.assertTrue(PortTown.viable(PortTown.MIN_BUILDINGS, true, true));
+        org.junit.jupiter.api.Assertions.assertEquals(0, PortTown.countBuildings(java.util.List.of()));
+    }
+
+    // ---- hard water rule (porttown-fix 2026-12-16) ----
+
+    /** Flat land, 100 blocks of it, no water anywhere near: the coarse site (a beach/ocean biome) is real but the heights say dry. */
+    @Test void dryHeightsGiveNoTownEvenWithACoarseSite() {
+        PortTownSite.Cand coarse = new PortTownSite.Cand(-60, 0, 3, 16, 0, 0);
+        for (IntBinaryOperator land : List.<IntBinaryOperator>of((x, z) -> SEA + 2, (x, z) -> SEA + 1, (x, z) -> x < 300 ? SEA + 2 : 40)) {
+            PortTown.Budget b = new PortTown.Budget();
+            assertTrue(PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, land, b), SEA, coarse, 6).isEmpty());
+        }
+    }
+
+    @Test void blownBudgetGivesNoTown() {
+        PortTownSite.Cand coarse = new PortTownSite.Cand(-60, 0, 3, 16, 0, 0);
+        PortTown.Budget b = new PortTown.Budget();
+        b.used = PortTown.MAX_SAMPLES;   // the next lookup throws Exceeded
+        assertTrue(PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, COAST, b), SEA, coarse, 6).isEmpty());
+    }
+
+    @Test void realCoastResolvesToItsShore() {
+        PortTownSite.Cand coarse = new PortTownSite.Cand(-20, 0, 3, 20, 0, 0);
+        PortTown.Budget b = new PortTown.Budget();
+        var s = PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, COAST, b), SEA, coarse, 6);
+        assertTrue(s.isPresent());
+        assertTrue(s.get().shore() >= PortTownSite.MIN_SHORE);
+        assertTrue(b.used <= PortTown.MAX_SAMPLES);
+    }
+
+    @Test void beachBiomeOnlyNeverCountsAsWater() {
+        // a coarse pass whose only "water" is a beach strip: with beach no longer water, no coarse site exists
+        PortTownSite.Water ocean = (x, z) -> false;
+        assertNull(PortTownSite.coarse(ocean, 0, 0, 64));
+    }
+
+    @Test void berthNeedsFourDeepAndSixWide() {
+        // dock-local frame: z >= 8 is the berth; floor 40 = deep, SEA - 3 = shallow (3 deep)
+        assertTrue(PortTownSite.berthDeep((x, z) -> 40, SEA, 2, 8, 11, 8));
+        assertFalse(PortTownSite.berthDeep((x, z) -> SEA - 3, SEA, 2, 8, 11, 8), "3 deep is not enough");
+        assertTrue(PortTownSite.berthDeep((x, z) -> SEA - 4, SEA, 2, 8, 11, 8), "exactly 4 deep passes");
+        assertFalse(PortTownSite.berthDeep((x, z) -> 40, SEA, 2, 8, 5, 8), "5 wide is not enough");
+        assertFalse(PortTownSite.berthDeep((x, z) -> x == 12 && z == 15 ? SEA + 1 : 40, SEA, 2, 8, 11, 8), "a dry far corner fails it");
+        assertFalse(PortTownSite.berthDeep((x, z) -> z == 10 ? SEA : 40, SEA, 2, 8, 11, 8), "a shoal across the berth fails it");
+    }
+
+    @Test void viableNeedsBerthAndOpenWater() {
+        assertFalse(PortTown.viable(PortTown.MIN_BUILDINGS, false, true));
+        assertFalse(PortTown.viable(PortTown.MIN_BUILDINGS, true, false));
+        assertTrue(PortTown.viable(PortTown.MIN_BUILDINGS, true, true));
+    }
+
+    @Test void pondIsNotAnOpenBody() {
+        // 30-wide 6-deep pond: berth deep, but no large body 30..60 blocks past the shore
+        IntBinaryOperator pond = (x, z) -> x < 0 ? SEA + 2 : (x < 30 ? SEA - 6 : SEA + 2);
+        assertFalse(PortTownSite.deepAhead(pond, SEA, -10, 0, 3, 10));
+    }
+
+    // ---- river sites (MM-D547 Q258 A) ----
+
+    /** A river flowing along z, west bank at x = 0: bed {@code bed} for 0 <= x < width, land (SEA + 2) elsewhere, for |z| <= half-length; beyond that, land. */
+    static IntBinaryOperator river(int width, int bed, int halfLength) {
+        return (x, z) -> (x >= 0 && x < width && Math.abs(z) <= halfLength) ? bed : SEA + 2;
+    }
+    /** Same, but the river bends: its centre line shifts diagonally (1 block in x per block in z), keeping its perpendicular width ~ width/sqrt(2). */
+    static boolean riverOk(IntBinaryOperator t) { return PortTownSite.riverBody(t, SEA, -10, 0, 3, 10); }
+
+    @Test void wideLongRiverPasses() {
+        assertTrue(riverOk(river(60, SEA - 12, 400)));
+        assertTrue(riverOk(river(30 + PortTownSite.RIVER_SCAN_STEP, SEA - 8, 400)), "just over 30 wide");
+    }
+
+    @Test void narrowRiverFails() {
+        assertFalse(riverOk(river(18, SEA - 12, 400)));
+        assertFalse(riverOk(river(24, SEA - 12, 400)));
+    }
+
+    @Test void shortWidePondFails() {
+        assertFalse(riverOk(river(60, SEA - 12, 20)), "a 60-wide pond only 40 long");
+        assertFalse(riverOk(river(60, SEA - 12, 40)), "80 long is still short of 96");
+    }
+
+    @Test void shallowRiverFails() {
+        assertFalse(riverOk(river(60, SEA - 3, 400)));
+    }
+
+    @Test void riverThatNarrowsDownstreamFails() {
+        IntBinaryOperator t = (x, z) -> (x >= 0 && x < (z > 30 ? 12 : 60)) ? SEA - 12 : SEA + 2;
+        assertFalse(riverOk(t));
+    }
+
+    @Test void meanderingWideRiverPasses() {
+        // centre line wanders 12 blocks over 100 along z, 60 wide: still wide and long
+        IntBinaryOperator t = (x, z) -> { int c = 30 + (int) (6 * Math.sin(z / 16.0)); return Math.abs(x - c) < 30 && Math.abs(z) <= 300 ? SEA - 12 : SEA + 2; };
+        assertTrue(riverOk(t));
+    }
+
+    @Test void diagonalNarrowRiverIsNotMistakenForWide() {
+        // 24-wide perpendicular channel running at 45 degrees: along-axis span 34, but 24 across
+        IntBinaryOperator t = (x, z) -> Math.abs((x - z) - 30) < 17 ? SEA - 12 : SEA + 2;
+        assertFalse(riverOk(t));
+    }
+
+    @Test void riverSampleCountBounded() {
+        int[] n = {0};
+        riverOk((x, z) -> { n[0]++; return river(60, SEA - 12, 400).applyAsInt(x, z); });
+        assertTrue(n[0] <= 7 * 24, "river body sampled " + n[0] + " columns");
+    }
+
+    @Test void coarseTakesRiversButPrefersTheSea() {
+        PortTownSite.Water none = (x, z) -> false, rv = (x, z) -> x > 100, sea = (x, z) -> x > 160;
+        PortTownSite.Cand r = PortTownSite.coarse(none, rv, 40, 0, 64);
+        assertNotNull(r);
+        assertTrue(r.river());
+        assertNull(PortTownSite.coarse(none, none, 40, 0, 64));
+        PortTownSite.Cand both = PortTownSite.coarse(sea, rv, 40, 0, 64);
+        assertNotNull(both);
+        assertFalse(both.river(), "a sea site in the cell wins over a nearer river");
+    }
+
+    @Test void fineRiverSiteNeedsOnlyWaterNearAndKeepsTheFlag() {
+        IntBinaryOperator t = river(60, SEA - 12, 400);
+        PortTownSite.Cand c = new PortTownSite.Cand(-30, 0, 3, 24, 0, 0, true);
+        PortTownSite.Cand f = PortTownSite.fine(t, SEA, c, 6);
+        assertNotNull(f);
+        assertTrue(f.river());
+    }
+
+    @Test void riverResolveStaysWithinBudget() {
+        IntBinaryOperator t = river(60, SEA - 12, 400);
+        PortTownSite.Cand c = new PortTownSite.Cand(-30, 0, 3, 24, 0, 0, true);
+        PortTown.Budget b = new PortTown.Budget();
+        var s = PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, t, b), SEA, c, 6);
+        assertTrue(s.isPresent());
+        int sh = s.get().shore();
+        assertTrue(PortTownSite.riverBody(PortTown.cachedHeights(new java.util.HashMap<>(), 0, t, b), SEA, s.get().cand().x(), s.get().cand().z(), s.get().cand().dir(), sh));
+        assertTrue(b.used <= PortTown.MAX_SAMPLES, "used " + b.used);
+    }
+
+    /** Dock tier 2: sx 21, shoreZ 7, berth box x 2 z 8 w 11 d 8. */
+    static final int[] BERTH = {21, 7, 2, 8, 11, 8};
+
+    /** A 60-wide river along z; the west bank drops 1 block per {@code run} blocks (a wall where {@code steep} holds), the bed is 12 deep. */
+    static IntBinaryOperator bank(int run, java.util.function.IntPredicate steep) {
+        return (x, z) -> {
+            if (x < 0 || x >= 60) return SEA + 2;
+            if (steep.test(z)) return SEA - 12;   // a cut bank: the bed is 12 deep right at the shoreline
+            return Math.max(SEA - 12, SEA + 1 - x / run);
+        };
+    }
+
+    private static java.util.Optional<PortTown.Site> riverSite(IntBinaryOperator t) {
+        PortTownSite.Cand c = new PortTownSite.Cand(-30, 0, 3, 24, 0, 0, true);
+        return PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, t, new PortTown.Budget()), SEA, c, 6, BERTH);
+    }
+
+    @Test void riverWithSteepBankGetsATown() {
+        assertTrue(riverSite(bank(3, z -> true)).isPresent());
+    }
+
+    @Test void gentleRiverBankFailsTheBerth() {
+        assertTrue(riverSite(bank(3, z -> false)).isEmpty(), "a bank that drops 1 per 3 blocks leaves the berth shallow");
+    }
+
+    @Test void padSlidesAlongTheBankToASteepStretch() {
+        var s = riverSite(bank(3, z -> z >= 10 && z <= 70));
+        assertTrue(s.isPresent());
+        assertTrue(s.get().cand().z() >= 10, "slid along the bank to z " + s.get().cand().z());
+    }
+
+    @Test void riverSiteStillNeedsABodyEvenOnASteepBank() {
+        IntBinaryOperator pondBank = (x, z) -> Math.abs(z) > 30 ? SEA + 2 : bank(3, q -> true).applyAsInt(x, z);
+        assertTrue(riverSite(pondBank).isEmpty());
+    }
+
+    @Test void resolveWithBerthStaysWithinBudget() {
+        PortTownSite.Cand c = new PortTownSite.Cand(-30, 0, 3, 24, 0, 0, true);
+        for (IntBinaryOperator t : List.<IntBinaryOperator>of(bank(3, z -> true), bank(3, z -> false), bank(3, z -> z >= 10 && z <= 70))) {
+            PortTown.Budget b = new PortTown.Budget();
+            PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, t, b), SEA, c, 6, BERTH);
+            assertTrue(b.used <= PortTown.MAX_SAMPLES, "used " + b.used);
+        }
+    }
+
+    @Test void riverBerthMayShelveNextToTheQuay() {
+        // rows 8..11 (next to the quay) 2 deep, rows 12..15 4 deep: passes for a river, fails for the sea
+        IntBinaryOperator shelf = (x, z) -> z < 12 ? SEA - 2 : SEA - 4;
+        assertTrue(PortTownSite.berthDeep(shelf, SEA, 2, 8, 11, 8, PortTownSite.RIVER_SHALLOW_ROWS));
+        assertFalse(PortTownSite.berthDeep(shelf, SEA, 2, 8, 11, 8));
+        assertFalse(PortTownSite.berthDeep((x, z) -> z < 12 ? SEA - 1 : SEA - 4, SEA, 2, 8, 11, 8, PortTownSite.RIVER_SHALLOW_ROWS), "1 deep is not water enough");
+        assertFalse(PortTownSite.berthDeep((x, z) -> SEA - 3, SEA, 2, 8, 11, 8, PortTownSite.RIVER_SHALLOW_ROWS), "the far rows still need 4");
+    }
+
+    /** MM-D556 Q272 A: a natural beach that shelves (1 block per 2 out from a 1-deep edge) down to a deep sea. */
+    static final IntBinaryOperator BEACH = (x, z) -> x < 0 ? SEA + 2 : Math.max(40, SEA - 2 - x / 2);
+
+    @Test void shelvingBeachFailsTheOldSeaRulesButPassesTheShelfRules() {
+        PortTownSite.Cand coarse = new PortTownSite.Cand(-24, 0, 3, 24, 0, 0);
+        PortTown.Budget b = new PortTown.Budget();
+        assertTrue(PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, BEACH, b), SEA, coarse, 6, BERTH).isEmpty(),
+                "0.7.3: water 4 deep 3 past the shoreline");
+        PortTown.Budget w = new PortTown.Budget(PortTown.MAX_SAMPLES_WIDE);
+        var s = PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, BEACH, w), SEA, coarse, 6, BERTH, true, -40, 0, 64);
+        assertTrue(s.isPresent(), "shelf rules: probed from 8 past the shoreline, first 4 berth rows 2 deep");
+        assertTrue(s.get().cand().shelf());
+        assertEquals(3, s.get().cand().dir(), "faces the sea (+x)");
+        assertTrue(w.used <= PortTown.MAX_SAMPLES_WIDE, "used " + w.used);
+    }
+
+    @Test void wideSearchFindsTheCoastAwayFromTheCoarsePoint() {
+        // the coarse (biome) point is 60 blocks inland on a hill; the cell's grid still holds a coast point
+        IntBinaryOperator t = (x, z) -> x < -50 ? SEA + 30 : BEACH.applyAsInt(x, z);
+        PortTownSite.Cand coarse = new PortTownSite.Cand(-60, 0, 3, 60, 0, 0);
+        assertNull(PortTownSite.fine(t, SEA, new PortTownSite.Cand(-60, 0, 3, 60, 0, 0, false, true), 6), "the 5 points round the coarse site are all hill");
+        var s = PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, t, new PortTown.Budget(PortTown.MAX_SAMPLES_WIDE)), SEA, coarse, 6, BERTH, true, -40, 0, 64);
+        assertTrue(s.isPresent());
+        assertTrue(s.get().cand().x() > -50);
+    }
+
+    @Test void shelfStillNeedsTheOpenSeaBehind() {
+        IntBinaryOperator lagoon = (x, z) -> x >= 40 ? SEA + 2 : BEACH.applyAsInt(x, z);   // a 40-wide lagoon, land beyond
+        var s = PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, lagoon, new PortTown.Budget(PortTown.MAX_SAMPLES_WIDE)), SEA,
+                new PortTownSite.Cand(-24, 0, 3, 24, 0, 0), 6, BERTH, true, -40, 0, 64);
+        assertTrue(s.isEmpty());
+    }
+
+    @Test void noTreeWithinFiveOfAStreetCell() {
+        int[] cells = {100, 64, 200, 101, 64, 200};
+        assertTrue(TownTreeShield.near(cells, 105, 204, 5));
+        assertTrue(TownTreeShield.near(cells, 96, 195, 5));
+        assertFalse(TownTreeShield.near(cells, 107, 200, 5));
+        assertFalse(TownTreeShield.near(cells, 100, 206, 5));
+    }
 }
