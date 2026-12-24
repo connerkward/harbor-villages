@@ -252,7 +252,7 @@ class QuayDesignTest {
         assertTrue(steps >= 4, "the base has steps to clear");
         assertTrue(plan.cells().stream().noneMatch(c -> c.kind() == QuayDesign.EDGE), "no rhythm flights off a river stage (his stairs there are at the dock heads)");
         int edges = 0;
-        for (var c : QuayDesign.plan(base, lane(-34, SX + 34, SEA), SHORE_Z, DOCKS, RIVER_END, SEA, true, (x, z) -> false, true).cells()) {
+        for (var c : QuayDesign.plan(base, lane(-34, SX + 34, SEA), SHORE_Z, DOCKS, RIVER_END, SEA, true, (x, z) -> false, tips(base), Set.of()).cells()) {
             if (c.kind() == QuayDesign.EDGE) {
                 edges++;
                 assertEquals(SHORE_Z - 1, c.z(), "edge stairs only in the wall row on a deck at the water");
@@ -300,7 +300,7 @@ class QuayDesignTest {
 
     @Test void highDeckGetsATwoCourseEdgeFlight() {
         var base = base(SEA + 1);
-        var plan = QuayDesign.plan(base, lane(-34, SX + 34, SEA + 1), SHORE_Z, DOCKS, BED, SEA, true, (x, z) -> false, true);
+        var plan = QuayDesign.plan(base, lane(-34, SX + 34, SEA + 1), SHORE_Z, DOCKS, BED, SEA, true, (x, z) -> false, tips(base), Set.of());
         Map<Long, QuayFront.Cell> out = new HashMap<>();
         for (var c : plan.cells()) out.put(key(c.x(), c.z()), c);
         int n = 0;
@@ -311,6 +311,9 @@ class QuayDesignTest {
         }
         assertTrue(n >= 3 && n % 3 == 0, "two-course flights: " + n);
     }
+
+    /** The two built ends of a river quay (QuayEnd), as the ways down that the flights are paced from. */
+    static List<int[]> tips(List<QuayFront.Cell> base) { return List.of(new int[]{firstWall(base) - 4, firstWall(base) - 1}, new int[]{lastWall(base) + 1, lastWall(base) + 4}); }
 
     /** Column ranges of the ways down in a plan: edge flights, ghats and tip aprons, in order. */
     static List<int[]> ways(QuayDesign.Plan plan, int lo, int hi) {
@@ -326,7 +329,7 @@ class QuayDesignTest {
         for (int laneY : new int[]{SEA, SEA + 1}) for (int shift = 0; shift < 30; shift++) {
             var ly = lane(-34 - shift, SX + 34, laneY);
             var base = QuayFront.plan(ly, SHORE_Z, List.of(), RIVER_END, RIVER_END, SEA);   // a river stage: no dock head, the wall runs right across
-            var plan = QuayDesign.plan(base, ly, SHORE_Z, List.of(), RIVER_END, SEA, true, (x, z) -> false, List.of(), Set.of());
+            var plan = QuayDesign.plan(base, ly, SHORE_Z, List.of(), RIVER_END, SEA, true, (x, z) -> false, tips(base), Set.of());
             Map<Long, QuayFront.Cell> out = new HashMap<>();
             for (var c : plan.cells()) out.put(key(c.x(), c.z()), c);
             var ways = ways(plan, firstWall(base), lastWall(base));
@@ -371,13 +374,11 @@ class QuayDesignTest {
         assertTrue(p.stream().allMatch(c -> c.kind() == QuayDesign.BLOCK_POST));
     }
 
-    /** 157,42 and 198,-66 in the first 0.7.45 world: a flight beside a wall one lower had no post, and a river tip had none on its water side. */
-    @Test void aPostStandsOnALowerWallAndAtTheRiverTip() {
+    /** 157,42 and 198,-66 in the first 0.7.45 world: a flight beside a wall one lower had no post (the river tip's own posts: QuayEndTest). */
+    @Test void aPostStandsOnALowerWall() {
         var ly = lane(-34, SX + 34, SEA + 1);
         var base = new ArrayList<>(QuayFront.plan(ly, SHORE_Z, List.of(), RIVER_END, RIVER_END, SEA));
         var flat = QuayDesign.plan(base, ly, SHORE_Z, List.of(), RIVER_END, SEA, true, (x, z) -> false, List.of(), Set.of()).cells();
-        int tip = lastWall(base);
-        assertTrue(flat.stream().anyMatch(c -> c.x() == tip && c.z() == SHORE_Z - 1 && c.kind() == QuayDesign.GHAT_POST), "a post at the tip, water side");
         int c0 = flat.stream().filter(c -> c.kind() == QuayDesign.EDGE && c.z() == SHORE_Z - 1).mapToInt(QuayFront.Cell::x).min().getAsInt();
         int beside = flat.stream().anyMatch(c -> c.x() == c0 - 1 && c.kind() == QuayDesign.GHAT_POST) ? c0 - 1 : c0 + 3;
         base.replaceAll(c -> c.x() == beside && c.z() == SHORE_Z - 1 && (c.kind() == QuayFront.WALL || c.kind() == QuayFront.POST) ? new QuayFront.Cell(c.x(), c.z(), c.y() - 1, c.kind()) : c);

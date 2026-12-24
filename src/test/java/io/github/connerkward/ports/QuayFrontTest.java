@@ -582,4 +582,54 @@ class QuayFrontTest {
         assertTrue(ladders > 0);
         assertTrue(QuayFront.ladderRun(SEA + 1, SEA, yy -> yy > SEA).size() == 1, "stops at the first closed cell");
     }
+
+    /** 87,72: the lane stood 65 65 64 65 65, a slot through the whole quay. */
+    @Test void aNarrowPitInTheLaneIsFilledAndASlopeOrAWideDipIsLeft() {
+        java.util.function.Function<int[], int[]> run = in -> {
+            java.util.Map<Integer, Integer> m = new java.util.HashMap<>();
+            for (int i = 0; i < in.length; i++) m.put(i, in[i]);
+            QuayFront.fillPits(m);
+            int[] out = new int[in.length]; for (int i = 0; i < in.length; i++) out[i] = m.get(i);
+            return out;
+        };
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new int[]{65, 65, 65, 65, 65}, run.apply(new int[]{65, 65, 64, 65, 65}));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new int[]{66, 65, 65, 65, 65}, run.apply(new int[]{66, 65, 64, 64, 65}));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new int[]{65, 64, 64, 64, 64, 65}, run.apply(new int[]{65, 64, 64, 64, 64, 65}));   // a wide low stretch is ground, not a slot
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new int[]{64, 65, 66, 65, 64}, run.apply(new int[]{64, 65, 66, 65, 64}));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new int[]{63, 64, 65}, run.apply(new int[]{63, 64, 65}));
+    }
+
+    private static java.util.Set<Integer> cols(int a, int b) { return java.util.stream.IntStream.rangeClosed(a, b).boxed().collect(java.util.stream.Collectors.toSet()); }
+
+    /** 157,42: a lane of 60 columns whose last 28 had a bank in front of the quay wall. */
+    @Test void theQuayStopsWhereItsWaterStops() {
+        assertArrayEquals(new int[]{0, 31}, QuayFront.fronting(cols(0, 59), SHORE_Z, List.of(), 14, 8, (x, z) -> x < 32 ? SEA - 6 : SEA + 1, SEA));
+        // a spit of up to three columns is passed, a wider one is not
+        assertArrayEquals(new int[]{0, 59}, QuayFront.fronting(cols(0, 59), SHORE_Z, List.of(), 14, 8, (x, z) -> x >= 30 && x < 33 ? SEA + 1 : SEA - 6, SEA));
+        assertArrayEquals(new int[]{0, 29}, QuayFront.fronting(cols(0, 59), SHORE_Z, List.of(), 14, 8, (x, z) -> x >= 30 && x < 34 ? SEA + 1 : SEA - 6, SEA));
+        // a bank a row or two wide before the water is still a waterfront; the dry middle of a town goes to the nearest water; no water at all leaves the lane's length
+        assertArrayEquals(new int[]{0, 59}, QuayFront.fronting(cols(0, 59), SHORE_Z, List.of(), 14, 8, (x, z) -> z < SHORE_Z + 2 ? SEA : SEA - 6, SEA));
+        assertArrayEquals(new int[]{20, 59}, QuayFront.fronting(cols(0, 59), SHORE_Z, List.of(), 14, 8, (x, z) -> x >= 20 || x < 4 ? SEA - 6 : SEA + 1, SEA));
+        org.junit.jupiter.api.Assertions.assertNull(QuayFront.fronting(cols(0, 59), SHORE_Z, List.of(), 14, 8, (x, z) -> SEA + 1, SEA));
+    }
+
+    /** -42,-42: the taper ran out at the lane's row and the beach began two rows behind it, with open water between. */
+    @Test void aQuayEndIsJoinedToTheBankBehindIt() {
+        java.util.function.IntBinaryOperator bed = (x, z) -> z <= -3 && x <= 8 ? SEA - 1 : SEA - 4;
+        List<QuayFront.Cell> quay = new java.util.ArrayList<>();
+        for (int x = -5; x <= 0; x++) for (int z = -1; z <= SHORE_Z - 1; z++) quay.add(new QuayFront.Cell(x, z, SEA, z == SHORE_Z - 1 ? QuayFront.WALL : QuayFront.PAVE));
+        for (int k = 1; k <= 6; k++) for (int z = -1; z <= SHORE_Z - 1 - k; z++) quay.add(new QuayFront.Cell(k, z, SEA - 1, QuayFront.PAVE));
+        java.util.Set<List<Integer>> got = new java.util.HashSet<>();
+        for (QuayFront.Cell c : QuayFront.seat(quay, SHORE_Z - 1, bed, (x, z) -> false, SEA)) {
+            assertEquals(QuayFront.SHORE, c.kind()); assertEquals(SEA - 1, c.y());
+            assertTrue(bed.applyAsInt(c.x(), c.z()) < SEA - 1, "only water is filled");
+            got.add(List.of(c.x(), c.z()));
+        }
+        int tip = Math.min(6, SHORE_Z);
+        for (int x = 1; x <= tip; x++) assertTrue(got.contains(List.of(x, -2)), "slit at column " + x);
+        assertTrue(got.contains(List.of(tip + 1, -2)), "the shore runs on past the tip");
+        assertTrue(got.stream().noneMatch(c -> c.get(0) > 8), "nothing where no bank lies behind");
+        assertTrue(got.stream().noneMatch(c -> c.get(0) == 0), "nothing behind the quay itself");
+        assertEquals(0, QuayFront.seat(quay, SHORE_Z - 1, (x, z) -> SEA - 6, (x, z) -> false, SEA).size(), "an end in open water stays open");
+    }
 }

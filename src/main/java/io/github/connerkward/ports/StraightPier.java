@@ -21,7 +21,9 @@ import java.util.List;
 final class StraightPier {
     private StraightPier() {}
 
-    static final int X0 = 14, X1 = 18, DECK = 3, SHORE_Z = 7, END_Z = 23;
+    static final int X0 = 14, X1 = 18, DECK = 3,
+            /** Top block of the low side's boat ledge (template y; DECK = sea level): the sea's counterpart of {@link RiverQuay#LANDING}. */
+            LEDGE = DECK - 1, SHORE_Z = 7, END_Z = 23;
     /** Edit kinds: AIR (air above water, water at or below the surface), PLANK, STAIR (dir: rises toward the shore, -z), MOVE (copy the block
      *  from (x + 1, y, z) here when it holds something and this cell is empty, then clear the source). */
     static final int AIR = 0, PLANK = 1, STAIR = 2, MOVE = 3, BARREL = 4,
@@ -85,7 +87,7 @@ final class StraightPier {
             boolean lowStair = !design && z >= LOW_STAIR && z < LOW_STAIR + 2;
             // design v1 (his stops 1-2, x -743..-746): the ledge ends in a deck-level head (z >= LOW_STAIR) reached by a stair from the ledge, no stairs into the water
             out.add(new Edit(X1, DECK, z, design && z >= LOW_STAIR ? PLANK : design && z == LOW_STAIR - 1 ? TIP_STAIR : AIR));
-            if (!lowStair) out.add(new Edit(X1, DECK - 1, z, PLANK));
+            if (!lowStair) out.add(new Edit(X1, LEDGE, z, PLANK));
         }
         // high side watermen's stairs: deck y 3 at HIGH_STAIR down to y 0, cut into the deck edge, rising toward the shore (not in design v1)
         for (int i = 0; i < (design ? 0 : 4); i++) {

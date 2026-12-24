@@ -4,6 +4,17 @@ made_by: "Conner Ward via Opus 5.5 2026"
 
 # Changelog
 
+## 0.7.56 (NeoForge 1.21.1)
+- The ends of river quays are shaped to the spot they stand in: broad steps from the deck down into the water between two posts, turning the corner to the lane, as deep and as wide as the bank, the water and the houses there allow.
+- Every flight of steps at a sea dock has a wooden fence post beside it.
+- The walk along the back of a river quay runs on to its very end where the street stops short, and the quay's edge has no more one-block pits and slots where the deck steps up.
+- River quays have berths up to 40 blocks long and 6 deep, so brigs and cogs fit, with a rope connector in line with each end of the berth. Shorter quays get one shorter berth.
+- Short river quays have a landing at the waterline too, from 8 blocks of quay, always with a ramp and a fence post up to the deck.
+- A quay ends where its water ends. It used to run on along the street with land in front of it.
+- Quay ends meet the shore: no strip of water between the stone and the beach, no block of sand standing in deep water, and the ground laid beside a quay is what the shore there is made of.
+- No bare dirt in the face of a quay wall.
+- A single low spot in the ground no longer cuts a slot through the street and the quay.
+
 ## 0.7.53 (NeoForge 1.21.1)
 - The harbour tavern has solid tables and cushions you can sit on (cushions need Vanilla Backport), and a free way to the bar between them.
 - Waterfront benches have cushions, and face the water; they used to have their backs to it.

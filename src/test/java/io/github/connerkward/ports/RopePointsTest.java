@@ -34,7 +34,7 @@ class RopePointsTest {
         quay.removeIf(q -> dp.replaced().contains(QuayDesign.key(q.x(), q.z())));
         quay.addAll(dp.cells());
         Set<Integer> taken = Set.of(3, 9, 15), stairs = new HashSet<>();
-        PortTown.ropePoints(quay, List.of(), taken, shoreZ - 1, sea + 1);
+        PortTown.ropePoints(quay, List.of(), taken, shoreZ - 1, sea + 1, List.of());
         for (var q : quay) if (q.z() == shoreZ - 1 && QuayDesign.isStair(q.kind())) stairs.add(q.x());
         var ropes = quay.stream().filter(q -> q.kind() == QuayFront.ROPE).toList();
         assertTrue(ropes.size() >= 6, "along the whole quay: " + ropes.size());
@@ -43,5 +43,23 @@ class RopePointsTest {
             assertFalse(QuayFront.isExitColumn(q.x(), true) || taken.contains(q.x()));
             assertTrue(base.contains(new QuayFront.Cell(q.x(), q.z(), q.y(), QuayFront.WALL)), "was plain wall");
         }
+    }
+
+    /** MM-D771: a rope point in line with each end of every berth, the rest still spread and apart. */
+    @Test void everyBerthEndHasItsRopePoint() {
+        for (int len = 20; len < 100; len++) {
+            java.util.function.IntPredicate free = x -> x % 6 != 0 && x % 5 != 2 && x % 4 != 2;
+            var berths = RiverQuay.berths(0, len, true);
+            var at = RopePoints.columns(0, len, berths.stream().map(b -> new int[]{b.start(), b.end()}).toList(), free);
+            assertTrue(len < 21 || !berths.isEmpty());
+            for (var b : berths) {
+                var in = at.stream().filter(x -> x >= b.start() - RopePoints.END_SHIFT && x <= b.end() + RopePoints.END_SHIFT).toList();
+                assertTrue(in.stream().anyMatch(x -> Math.abs(x - b.start()) <= 3) && in.stream().anyMatch(x -> Math.abs(x - b.end()) <= 3), b + ": " + at);
+                assertTrue(in.get(in.size() - 1) - in.get(0) >= b.len() - 6, "one at each end, not two at one: " + b + " " + at);
+            }
+            for (int x : at) assertTrue(free.test(x) && x >= 0 && x <= len);
+            assertEquals(at.size(), new HashSet<>(at).size());
+        }
+        assertTrue(RopePoints.columns(0, 60, List.of(new int[]{5, 44}), x -> false).isEmpty());
     }
 }

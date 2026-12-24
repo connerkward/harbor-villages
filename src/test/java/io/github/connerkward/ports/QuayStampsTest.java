@@ -36,7 +36,9 @@ class QuayStampsTest {
     }
 
     /** Share of his cells at a stop that the placed stamps reproduce (same world cell, same block role, same world facing). */
-    static double reproduce(String stop, List<QuayStamps.Placed> placed) {
+    static double reproduce(String stop, List<QuayStamps.Placed> placed) { return reproduce(stop, placed, Integer.MIN_VALUE, Integer.MAX_VALUE); }
+    /** As above, his cells in local columns x0..x1 only. */
+    static double reproduce(String stop, List<QuayStamps.Placed> placed, int x0, int x1) {
         JsonObject f = fixture(stop);
         int ox = f.getAsJsonArray("origin").get(0).getAsInt(), oz = f.getAsJsonArray("origin").get(1).getAsInt();
         int alx = f.getAsJsonArray("along").get(0).getAsInt(), alz = f.getAsJsonArray("along").get(1).getAsInt();
@@ -55,6 +57,8 @@ class QuayStampsTest {
         int hit = 0, n = 0;
         for (var e : f.getAsJsonArray("cells")) {
             var c = e.getAsJsonArray();
+            int lx = (c.get(0).getAsInt() - ox) * alx + (c.get(2).getAsInt() - oz) * alz;
+            if (lx < x0 || lx > x1) continue;
             n++;
             String want = c.get(3).getAsString() + "|" + c.get(4).getAsString();
             if (want.equals(ours.get(List.of(c.get(0).getAsInt(), c.get(1).getAsInt(), c.get(2).getAsInt())))) hit++;
@@ -80,7 +84,7 @@ class QuayStampsTest {
     @Test void stop3Reproduced() {
         var base = base(new int[][]{{-9, 50}}, new int[][]{{-2, 43}}, SEA + 1);
         var placed = QuayStamps.forTown(base, List.of(), true, SEA, 7, 10, SHORE, NONE);
-        double r = reproduce("stop3", placed);
+        double r = reproduce("stop3", placed, 4, 36);   // his middle stretch is stamped; his two ends are worked out (QuayEndTest compares them)
         assertTrue(r >= 0.9, "stop 3: his cells reproduced " + r);
     }
 
@@ -99,9 +103,7 @@ class QuayStampsTest {
     @Test void hillsideEndGetsNoTip() {
         var placed = stage((x, z) -> x > 30 ? SEA + 3 : SHORE.applyAsInt(x, z), NONE);
         assertTrue(placed.stream().noneMatch(p -> p.x() > 34 && solid(p)), "nothing of his in the hillside");
-        var tip = QuayStamps.place(QuayStamps.all().get("stage_tip"), RUN[0], -1, SEA + 1);
-        long hit = tip.stream().filter(placed::contains).count();
-        assertTrue(hit > 0.8 * tip.size(), "the tip stands at the wet end: " + hit + " of " + tip.size());
+        assertTrue(placed.stream().filter(p -> p.x() < RUN[0] && solid(p)).count() > 30, "an end at the wet side");
     }
 
     @Test void noStageStampWithoutWater() {
@@ -164,6 +166,20 @@ class QuayStampsTest {
         assertTrue(QuayStamps.forTown(base, List.of(new int[]{0, 20}), false, SEA, 7, 10, (x, z) -> SEA - 5, NONE).stream().noneMatch(sand));
     }
 
+    /** 99,4 (seen 2026-12-23): most of the beach was dry, so all of it was built, the part over deep water as a box beside the stone. */
+    @Test void hisBeachEndsWhereTheShoreDoes() {
+        var base = base(new int[][]{{-42, -34}, {21, 60}}, new int[][]{{-35, -34}, {21, 60}}, SEA);
+        Set<Long> deck = new HashSet<>();
+        for (var c : base) deck.add(QuayDesign.key(c.x(), c.z()));
+        for (int last = 1; last <= 3; last++) {
+            int row = last;
+            java.util.function.IntBinaryOperator bed = (x, z) -> z <= row ? SEA - 1 : SEA - 7;
+            var sand = QuayStamps.forTown(base, List.of(new int[]{0, 20}), false, SEA, 7, 10, bed, NONE).stream().filter(p -> QuayStamps.block(QuayStamps.spec(p.kind())).equals("minecraft:sand")).toList();
+            assertFalse(sand.isEmpty(), "beach to row " + row);
+            for (var p : sand) assertTrue(p.z() <= row || deck.contains(QuayDesign.key(p.x(), p.z())), "sand in deep water at " + p.x() + "," + p.z());
+        }
+    }
+
     /** 0.7.33 dug one-block pits into the lane and the lawn behind it (worn grass read as air). */
     @Test void nothingDugOnTheLandSide() {
         for (var st : QuayStamps.all().values()) for (var c : st.cells())
@@ -183,7 +199,7 @@ class QuayStampsTest {
     @Test void laneRunsOnBesideHisKerb() {
         Map<Integer, Integer> lane = new HashMap<>();
         for (int x = -9; x <= 30; x++) lane.put(x, SEA + 1);
-        var placed = QuayStamps.forTown(base(new int[][]{{-9, 50}}, new int[][]{RUN}, SEA + 1), List.of(), true, SEA, 7, 10, SHORE, NONE, lane, new ArrayList<>());
+        var placed = QuayStamps.forTown(base(new int[][]{{-9, 50}}, new int[][]{RUN}, SEA + 1), List.of(), true, SEA, 7, 10, SHORE, NONE, lane, new ArrayList<>(), null);
         int kerbs = 0;
         for (var p : placed) if (p.z() == -3 && p.x() > 30 && p.x() <= 43 && QuayStamps.block(QuayStamps.spec(p.kind())).startsWith("role:stone")) {
             kerbs++;
@@ -210,7 +226,7 @@ class QuayStampsTest {
             his.add(QuayDesign.key(p.x(), p.z()));
             if (p.y() == upper && QuayStamps.isOpen(QuayStamps.block(QuayStamps.spec(p.kind())))) open.add(QuayDesign.key(p.x(), p.z()));
         }
-        List<RiverQuay.Cell> rc = new ArrayList<>(RiverQuay.plan(x0, x1, shoreZ, upper, sea, RiverQuay.berthStarts(x0, x1), RiverQuay.Style.STONE, true));
+        List<RiverQuay.Cell> rc = new ArrayList<>(RiverQuay.plan(x0, x1, shoreZ, upper, sea, RiverQuay.berths(x0, x1, true), RiverQuay.Style.STONE, true));
         java.util.function.Predicate<RiverQuay.Cell> hangs = q -> q.kind() == RiverQuay.BOLLARD && open.contains(QuayDesign.key(q.x(), q.z()));
         assertTrue(rc.stream().anyMatch(hangs), "the case exists: a bollard over a cell he opened");
         long before = rc.stream().filter(q -> q.kind() == RiverQuay.BOLLARD).count();
@@ -240,5 +256,41 @@ class QuayStampsTest {
         assertTrue(flight.applyAsLong(whole) > 8);
         assertEquals(0, flight.applyAsLong(torn), "nothing of the torn flight is left");
         assertTrue(torn.stream().anyMatch(p -> p.x() == 22 && p.z() == 6), "the ghat next to it stays");
+    }
+
+    /** 157,42: the deck there is graded a block up along part of the run; his middle stretch, placed at the end's height, cut one-block pits into it. */
+    @Test void noPitsInARaisedDeck() {
+        List<QuayFront.Cell> base = new ArrayList<>();
+        for (var q : base(new int[][]{{-9, 50}}, new int[][]{RUN}, SEA + 1)) base.add(q.x() >= 12 && q.x() <= 26 ? new QuayFront.Cell(q.x(), q.z(), q.y() + 1, q.kind()) : q);
+        var placed = QuayStamps.forTown(base, List.of(), true, SEA, 7, 10, SHORE, NONE);
+        assertTrue(placed.stream().noneMatch(p -> p.x() >= 12 && p.x() <= 26 && p.z() >= 0 && p.z() <= 6), "nothing of his flat stretch in the raised part");
+        assertTrue(placed.stream().anyMatch(p -> p.x() == 9 && p.z() == 6), "his flight on the level part stays");
+        assertTrue(QuayStamps.forTown(base(new int[][]{{-9, 50}}, new int[][]{RUN}, SEA + 1), List.of(), true, SEA, 7, 10, SHORE, NONE).stream().anyMatch(p -> p.x() == 22 && p.z() == 6 && !solid(p)), "the case exists: he opens the wall there on a level deck");
+    }
+
+    /** 157,42: a wall column without its bollard, or with a post, is quay front too; each left a one-block slot of water where its neighbours were closed up to the bank. */
+    @Test void barePostedWallColumnsAreQuayFront() {
+        List<Integer> l = new ArrayList<>();
+        int[] kinds = {QuayFront.WALL, QuayDesign.BLOCK, QuayFront.POST, QuayDesign.GHAT_POST, QuayDesign.EDGE};
+        for (int x = 0; x < kinds.length; x++) { l.addAll(List.of(x, 64, 6, kinds[x])); l.addAll(List.of(x, 64, -3, QuayDesign.BLOCK)); }
+        int[] cells = l.stream().mapToInt(Integer::intValue).toArray();
+        int front = PortTown.TownPiece.frontRow(cells, 0, -1);
+        assertEquals(6, front);
+        for (int i = 0; i < 4; i++) assertTrue(PortTown.TownPiece.frontWall(kinds[i], 6, front), "kind " + kinds[i]);
+        assertFalse(PortTown.TownPiece.frontWall(QuayDesign.EDGE, 6, front), "a flight stays open to the water");
+        assertFalse(PortTown.TownPiece.frontWall(QuayDesign.BLOCK, -3, front), "nor the kerb");
+    }
+
+    /** MM-494: where the lane stops short of the deck's end two rows run on beside it at the deck's height, over deep ground too, whether or not the end takes a shape. */
+    @Test void theLandingReachesTheQuayEnd() {
+        Map<Integer, Integer> lane = new HashMap<>();
+        for (int x = -9; x <= 30; x++) lane.put(x, SEA + 1);
+        for (java.util.function.IntBinaryOperator bed : List.<java.util.function.IntBinaryOperator>of(SHORE, (x, z) -> SEA - 7, (x, z) -> x > 43 ? SEA + 3 : SHORE.applyAsInt(x, z))) {
+            var placed = QuayStamps.forTown(base(new int[][]{{-9, 50}}, new int[][]{RUN}, SEA + 1), List.of(), true, SEA, 7, 10, bed, NONE, lane, new ArrayList<>(), null);
+            for (int x = 31; x <= 43; x++) for (int z = -2; z <= -1; z++) {
+                int xx = x, zz = z;
+                assertEquals(SEA + 1, placed.stream().filter(p -> p.x() == xx && p.z() == zz && solid(p)).mapToInt(QuayStamps.Placed::y).max().orElse(-1), "a gap in the walk at " + x + "," + z);
+            }
+        }
     }
 }

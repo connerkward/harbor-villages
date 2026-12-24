@@ -80,6 +80,11 @@ final class QuayStamps {
 
     static boolean isStamp(int kind) { return kind >= KIND0; }
     static String spec(int kind) { return specs().get((kind - KIND0) / 2); }
+    static int kind(String spec, int s) {
+        int i = specs().indexOf(spec);
+        if (i < 0) throw new IllegalArgumentException("no such stamp block: " + spec);
+        return KIND0 + 2 * i + (s < 0 ? 1 : 0);
+    }
     static int sign(int kind) { return ((kind - KIND0) & 1) == 1 ? -1 : 1; }
 
     /** Block id part and the property map of a spec ({@code role:stone_stairs[f=1,0,half=bottom]}). */
@@ -111,19 +116,19 @@ final class QuayStamps {
      * heads {x0, x1} (index 0 = the main dock unless {@code stage}); {@code bed}: town-local ground top. Situations, each from one of his stops:
      * every dock head (main: his stop 2 pier, second: his stop 1 pier); a stranded stub (deck run with at most STUB_MAX_WALLS wall columns and
      * STUB_GAP of gap to the neighbouring deck runs; a dock may stand beside it) at its outer end (his stop 1); a wall end with a dock within END_DOCK_REACH inward and none outward (his
-     * stop 2); a river-stage quay: the tip (the wall end away from the town's square) and the far end (toward it) and, on a run at least as long as his, the middle.
-     * Only an end that stands in the water ({@link Fit#wetEnd}) gets a river-stage stamp, as his do: a quay that runs into a hillside has no tip to step down
-     * from (MM-525: 87,72 and 157,42 had his tip buried in the bank). Every end stamp is then fitted column by column ({@link Fit#fit}).
+     * stop 2); a river-stage quay: both ends by rule ({@link QuayEnd}; his own two are in the file as {@code stage_tip} and {@code stage_far} only for the
+     * test that compares the rule with them) and, on a run at least as long as his, his middle stretch. The other end stamps are fitted column by column ({@link Fit#fit}).
      */
     static List<Placed> forTown(List<QuayFront.Cell> base, List<int[]> docks, boolean stage, int sea, int shoreZ, int mid,
                                 IntBinaryOperator bed, BiPredicate<Integer, Integer> piece) {
-        return forTown(base, docks, stage, sea, shoreZ, mid, bed, piece, Map.of(), new ArrayList<>());
+        return forTown(base, docks, stage, sea, shoreZ, mid, bed, piece, Map.of(), new ArrayList<>(), null);
     }
 
-    /** As above; {@code ends} receives {last wall column, direction outward} of every river-stage end that got his shape: past it the design rules build nothing.
+    /** As above; {@code ends} receives {last wall column, direction outward} of every river-stage end that was built: past it the design rules build nothing. {@code landing}: first
+     *  and last column of the lower landing, or null.
      *  {@code laneY}: the quay lane's height per column (rows -2..-1), missing where the lane stops short of the deck. */
     static List<Placed> forTown(List<QuayFront.Cell> base, List<int[]> docks, boolean stage, int sea, int shoreZ, int mid,
-                                IntBinaryOperator bed, BiPredicate<Integer, Integer> piece, Map<Integer, Integer> laneY, List<int[]> ends) {
+                                IntBinaryOperator bed, BiPredicate<Integer, Integer> piece, Map<Integer, Integer> laneY, List<int[]> ends, int[] landing) {
         Fit fit = new Fit(base, sea, shoreZ, stage, bed, piece, laneY);
         Map<String, Stamp> st = all();
         List<Placed> out = new ArrayList<>();
@@ -139,17 +144,27 @@ final class QuayStamps {
         List<int[]> deckRuns = runs(deckCols), wallRuns = runs(new java.util.TreeSet<>(wallY.keySet()));
         if (stage) {
             for (int[] r : wallRuns) {
-                // his stop 3: the far end is the one toward the town's square (local 'mid'), the tip the one away from it
-                boolean[] wet = {fit.wetEnd(r[0], -1), fit.wetEnd(r[1], 1)};
-                int tip = wet[0] && wet[1] ? (Math.abs(r[0] - mid) > Math.abs(r[1] - mid) ? 0 : 1) : wet[0] ? 0 : 1;
+                // the ends are worked out where they stand (MM-D770, QuayEnd); his middle stretch is measured from the end away from the town's square
+                boolean[] built = new boolean[2];
                 for (int e = 0; e < 2; e++) {
-                    int s = e == 0 ? -1 : 1, xc = e == 0 ? r[0] : r[1];
-                    if (!wet[e]) continue;
-                    List<Placed> end = fit.fit(place(st.get(e == tip ? "stage_tip" : "stage_far"), xc, s, wallY.get(xc)));
-                    if (!end.isEmpty()) ends.add(new int[]{xc, s});
+                    int s = e == 0 ? -1 : 1, xc = e == 0 ? r[0] : r[1], deckY = wallY.get(xc);
+                    int[] lz = landing == null || deckY != sea + 1 || xc - s != landing[e] ? null : landing;   // its cart ramp comes up at the +x end, its floor runs to the other
+                    QuayEnd.Site site = new QuayEnd.Site(xc, s, deckY, sea, wallZ, fit::ground, piece, lz == null ? null : Integer.valueOf(e == 1 ? deckY : sea + RiverQuay.LANDING));
+                    List<Placed> lane = QuayEnd.laneOn(site, laneY, (x, z) -> fit.deck.containsKey(QuayDesign.key(x, z)));
+                    boolean near = false;   // another stretch of quay right past this end
+                    for (int k = 1; k <= QuayEnd.reach(deckY, sea) + 1; k++) if (wallY.containsKey(xc + s * k)) near = true;
+                    List<Placed> end = near ? List.of() : QuayEnd.build(site);
+                    LOG.info("river quay end at column {} ({}): {}", xc, s > 0 ? "+x" : "-x", end.isEmpty() ? near ? "another quay beside it, taper kept" : "no whole end fits, taper kept" : "built");
+                    if (!end.isEmpty()) { built[e] = true; ends.add(new int[]{xc, s}); }
+                    java.util.Set<Long> own = new java.util.HashSet<>();
+                    for (Placed p : end) own.add(QuayDesign.key(p.x(), p.z()));
+                    lane.removeIf(p -> own.contains(QuayDesign.key(p.x(), p.z())));
+                    out.addAll(lane);
                     out.addAll(end);
-                    if (e == tip && r[1] - r[0] >= STAGE_MID_RUN) out.addAll(fit.fit(place(st.get("stage_mid"), xc, s, wallY.get(xc), Integer.MIN_VALUE, 0), false));
                 }
+                int tip = built[0] && built[1] ? (Math.abs(r[0] - mid) > Math.abs(r[1] - mid) ? 0 : 1) : built[0] ? 0 : 1;
+                if (landing != null) fit.ramp = new int[]{landing[1] - RiverQuay.RAMP_COLS + 1, landing[1]};
+                if (built[tip] && r[1] - r[0] >= STAGE_MID_RUN) out.addAll(fit.fit(place(st.get("stage_mid"), r[tip], tip == 0 ? -1 : 1, wallY.get(r[tip]), Integer.MIN_VALUE, 0), false, wallY.get(r[tip])));
             }
             return out;
         }
@@ -176,8 +191,6 @@ final class QuayStamps {
         return out;
     }
 
-    /** Share of the ground past an end that must be under water for the end to count as standing in it (measured: his two ends 0.69, other wet ends 0.46+, hillside ends 0). */
-    static final double WET_SHARE = 0.25;
     /** A stamp that loses more than this share of its solid columns is not placed at all: the design rules build that end instead of a torn piece of his. */
     static final double MAX_LOST = 0.4;
     /** Soil he laid beside a tip is carried on at most this much fill. */
@@ -203,28 +216,30 @@ final class QuayStamps {
         private final BiPredicate<Integer, Integer> piece;
         private final Map<Long, Integer> deck = new HashMap<>();   // the quay's own columns: top y (graded by the quay, so the natural ground there does not count)
 
+        private final Map<Long, Integer> filled = new HashMap<>();
+        private int[] ramp;   // columns of the landing's cart ramp
+
         Fit(List<QuayFront.Cell> base, int sea, int shoreZ, boolean stage, IntBinaryOperator bed, BiPredicate<Integer, Integer> piece, Map<Integer, Integer> laneY) {
             this.laneY = laneY;
             this.sea = sea; this.shoreZ = shoreZ; this.stage = stage; this.bed = bed; this.piece = piece;
             for (QuayFront.Cell c : base) {
                 int k = c.kind();
+                if (k == QuayFront.FILL) filled.merge(QuayDesign.key(c.x(), c.z()), c.y(), Math::max);
                 if (k == QuayFront.PAVE || k == QuayFront.WALL || k == QuayFront.POST) deck.merge(QuayDesign.key(c.x(), c.z()), c.y(), Math::max);   // not the taper: it follows the ground
             }
         }
 
-        boolean wetEnd(int xc, int s) {
-            int wet = 0, n = 0;
-            for (int k = 1; k <= 8; k++) for (int z = shoreZ - 6; z < shoreZ; z++) { n++; if (bed.applyAsInt(xc + s * k, z) < sea - 1) wet++; }
-            return wet >= WET_SHARE * n;
-        }
+        /** The ground as the town leaves it: the natural top, or the bank the quay front fills up there. */
+        int ground(int x, int z) { return Math.max(bed.applyAsInt(x, z), filled.getOrDefault(QuayDesign.key(x, z), Integer.MIN_VALUE)); }
 
         /** The quay wall's front at this column is land (at or over the water plane), so a flight, bollard or post at the water's edge has no water to serve. */
         private boolean dryFront(int x) { return bed.applyAsInt(x, shoreZ) >= sea && bed.applyAsInt(x, shoreZ + 2) >= sea; }
 
-        List<Placed> fit(List<Placed> stamp) { return fit(stamp, true); }
+        List<Placed> fit(List<Placed> stamp) { return fit(stamp, true, 0); }
 
-        /** {@code whole}: one shape (an end), dropped when too much of it is lost; the middle stretch is separate flights, posts and kerb pieces, each good without the others. */
-        List<Placed> fit(List<Placed> stamp, boolean whole) {
+        /** {@code whole}: one shape (an end), dropped when too much of it is lost; the middle stretch is separate flights, posts and kerb pieces, each good without the others.
+         *  {@code deckY}: the deck height the middle stretch was placed at: a column where the quay is graded higher or lower is not his (157,42: his cut-outs left pits in a deck a block up). */
+        List<Placed> fit(List<Placed> stamp, boolean whole, int deckY) {
             Map<Long, List<Placed>> cols = new java.util.LinkedHashMap<>();
             for (Placed p : stamp) cols.computeIfAbsent(QuayDesign.key(p.x(), p.z()), k -> new ArrayList<>()).add(p);
             List<Placed> out = new ArrayList<>();
@@ -238,9 +253,12 @@ final class QuayStamps {
             boolean beach = dry * 2 > sandy;   // most of his sand lies on dry ground here too
             for (var e : cols.entrySet()) {
                 List<Placed> col = e.getValue();
+                if (beach && deepSand(col, deck.get(e.getKey()))) continue;   // not a loss: his beach ends where the shore does here (99,4: a six-long box of sand stood in deep water)
                 boolean build = col.stream().anyMatch(p -> !isOpen(block(spec(p.kind()))));
                 if (build) solid++;
-                if (keep(col, deck.get(e.getKey()), beach)) out.addAll(col); else if (build) lost++;
+                boolean onRamp = ramp != null && col.get(0).x() >= ramp[0] && col.get(0).x() <= ramp[1];   // the landing's way up comes onto the deck there
+                boolean level = whole || !onRamp && Integer.valueOf(deckY).equals(deck.get(QuayDesign.key(col.get(0).x(), shoreZ - 1)));
+                if (level && keep(col, deck.get(e.getKey()), beach)) out.addAll(col); else if (build) lost++;
             }
             if (!whole) dropTorn(stamp, out);
             boolean drop = whole && lost > MAX_LOST * solid;
@@ -261,7 +279,13 @@ final class QuayStamps {
             }
         }
 
-        private static int kind(String spec) { return KIND0 + 2 * specs().indexOf(spec); }
+        /** A sand column off the deck whose ground lies deeper than sand may fill. */
+        private boolean deepSand(List<Placed> col, Integer deckY) {
+            int top = col.stream().filter(p -> block(spec(p.kind())).equals("minecraft:sand")).mapToInt(Placed::y).max().orElse(Integer.MIN_VALUE);
+            return deckY == null && top != Integer.MIN_VALUE && bed.applyAsInt(col.get(0).x(), col.get(0).z()) < top - SAND_FILL;
+        }
+
+        private static int kind(String spec) { return QuayStamps.kind(spec, 1); }
 
         /** His stub's sand joins a beach on the land side. Where most of its rim stands in the water instead (99,4), the rim steps down to the waterline, so it reads as a spit and not as a box. */
         private void shoreEdge(List<Placed> cells) {

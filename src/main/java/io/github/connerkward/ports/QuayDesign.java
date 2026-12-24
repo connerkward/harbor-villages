@@ -172,10 +172,11 @@ final class QuayDesign {
             }
             List<int[]> obstacles = new ArrayList<>(stairsAt);   // column ranges that are already a way down to the water
             // (1) tip aprons at both ends, after his stop 3 tip (z -2073..-2078): from the deck's LAST WALL column (not the taper's end) the deck steps down in
-            // 4 courses toward the tip, 7 wide in line with the deck (rows wallZ-5 .. wallZ, + the lower berth's row on a river stage), each course one lower,
+            // 4 courses toward the tip, 7 wide in line with the deck (rows wallZ-5 .. wallZ), each course one lower,
             // stairs rising back toward the deck, built over our own taper cells there (PAVE/AGED/RUBBLE/FILL/STEP/LADDER: listed in replaced; never a WALL/POST,
             // never DREDGE), on a stone foundation; course-1 corners carry posts; beside it the lane runs on down to the ground in steps (his lane ramp).
-            for (int s : new int[]{-1, 1}) {
+            // River-stage ends are QuayEnd's (MM-D770).
+            if (!stage) for (int s : new int[]{-1, 1}) {
                 if (trimSide == s) continue;   // the stub's tip is blended, not given an apron
                 int xt = s > 0 ? run[1] : run[0];
                 int xc = xt;   // the deck's last wall column at this end (the taper's last columns have none)
@@ -187,7 +188,7 @@ final class QuayDesign {
                 for (int k = 1; k <= APRON_DOCK_REACH; k++) if (QuayFront.inDock(docks, xc - s * k, 0) || QuayFront.inDock(docks, xc + s * k, 2)) nearDock = true;   // his stop 2: a dock 13 in from the end, no apron, a rounded corner
                 QuayFront.Cell corner = wallAt.get(xc);
                 if (nearDock) {   // no room for an apron: round the corner instead (his stop 2 end: the corner cell went back to water)
-                    if (!stage && corner.kind() == QuayFront.WALL && !own.containsKey(key(xc, wallZ)) && used.get(key(xc, wallZ)) == corner) {
+                    if (corner.kind() == QuayFront.WALL && !own.containsKey(key(xc, wallZ)) && used.get(key(xc, wallZ)) == corner) {
                         own.put(key(xc, wallZ), new int[]{xc, wallZ, corner.y(), 0, 0}); openKeys.add(key(xc, wallZ)); replaced.add(key(xc, wallZ));
                     }
                     continue;
@@ -195,7 +196,7 @@ final class QuayDesign {
                 boolean wet = false;
                 for (int k = 1; k <= APRON_MAX_COURSES; k++) for (int z = wallZ - 8; z <= wallZ + 4; z++) if (taperBed.applyAsInt(xc + s * k, z) < sea - 1) wet = true;
                 if (!wet) continue;   // no water past this tip: ground, not a cale
-                int drop = APRON_MAX_COURSES, z1 = wallZ + (stage ? 1 : 0), z0 = wallZ - 5;
+                int drop = APRON_MAX_COURSES, z1 = wallZ, z0 = wallZ - 5;
                 for (int[] a : apronCells(xc, s, yEnd, z0, z1 - z0 + 1, drop)) {
                     long k = key(a[0], a[1]);
                     QuayFront.Cell b = used.get(k);
@@ -206,11 +207,6 @@ final class QuayDesign {
                     if (a[3] == 0 && a[4] == 0) posts.add(new int[]{a[0], a[1]});   // course-1 corners carry a post
                 }
                 obstacles.add(s > 0 ? new int[]{xc + 1, xc + drop} : new int[]{xc - drop, xc - 1});
-                // the tip's steps are marked on the water side too (his stop 3: a fence either side of the tip); on a river stage the apron's own corner lies on the berth strip
-                if (stage && own.containsKey(key(xc + s, wallZ)) && postOk(xc, wallAt, own, wallZ, x -> blocked.test(x, wallZ) || reserved.contains(x))) {
-                    long wk = key(xc, wallZ);
-                    own.put(wk, new int[]{xc, wallZ, corner.y(), 0, 0}); ghatKeys.add(wk); postKeys.add(wk); replaced.add(wk);
-                }
                 // (4) the lane runs on past the deck's end down to the ground (his stop 3: path, then a stair at each drop), rows -3..0, LANE_RAMP columns
                 int prevY = laneY.getOrDefault(xc, yEnd);
                 for (int k = 1; k <= LANE_RAMP; k++) {

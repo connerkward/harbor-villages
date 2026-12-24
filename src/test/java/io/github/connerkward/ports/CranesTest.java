@@ -67,7 +67,7 @@ class CranesTest {
     }
 
     @Test void riverPlanLosesOnlyItsCranes() {
-        var all = RiverQuay.plan(0, 60, 7, 65, 64, RiverQuay.berthStarts(0, 60), RiverQuay.Style.STONE, true);
+        var all = RiverQuay.plan(0, 60, 7, 65, 64, RiverQuay.berths(0, 60, true), RiverQuay.Style.STONE, true);
         var some = new ArrayList<>(all);
         Cranes.strip(some);
         assertTrue(all.size() > some.size(), "there were cranes");

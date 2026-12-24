@@ -24,7 +24,9 @@ final class RopePoints {
 
     static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath("simulated", "rope_connector");
     /** Columns from one rope point to the next, and how far one may move along to find a free spot. */
-    static final int EVERY = 9, SHIFT = 4, MIN_APART = 7;
+    static final int EVERY = 9, SHIFT = 4, MIN_APART = 7,
+            /** How far from a berth's end its own rope point may stand. */
+            END_SHIFT = 6;
 
     /** The connector standing on a block, or null when the mod is not installed or the setting is off. */
     static BlockState state() {
@@ -33,6 +35,26 @@ final class RopePoints {
         if (b.isEmpty()) return null;
         BlockState st = b.get().defaultBlockState();
         return st.hasProperty(BlockStateProperties.FACING) ? st.setValue(BlockStateProperties.FACING, Direction.UP) : st;
+    }
+
+    /** As {@link #columns(int, int, IntPredicate)}, but first one in line with each end of every berth {first, last column} (MM-D771), on the free column nearest to it, inside the berth
+     *  before outside; the rest is spread between those. */
+    static List<Integer> columns(int x0, int x1, List<int[]> berths, IntPredicate free) {
+        java.util.TreeSet<Integer> fixed = new java.util.TreeSet<>();
+        for (int[] b : berths) for (int in : new int[]{1, -1}) {
+            int end = in > 0 ? b[0] : b[1];
+            for (int d = 0; d <= END_SHIFT; d++) {
+                int x = end + in * d, o = end - in * d;
+                Integer at = x >= x0 && x <= x1 && free.test(x) ? Integer.valueOf(x) : o >= x0 && o <= x1 && free.test(o) ? Integer.valueOf(o) : null;
+                if (at != null) { fixed.add(at); break; }
+            }
+        }
+        List<Integer> out = new ArrayList<>(fixed);
+        int from = x0;
+        for (int f : fixed) { out.addAll(columns(from, f - MIN_APART, free)); from = f + MIN_APART; }
+        out.addAll(columns(from, x1, free));
+        java.util.Collections.sort(out);
+        return out;
     }
 
     /** Columns x0..x1 that carry a rope point (pure): one about every {@link #EVERY}, each on a {@code free} column within {@link #SHIFT} of its place. */

@@ -32,7 +32,9 @@ final class QuayFront {
             /** A WALL column that carries a rope connector ({@link RopePoints}), as POST carries a bollard. */
             ROPE = 31,
             /** As FACE, under river steps whose floor lies below the surface: the two blocks from the surface block down stay open water for the steps, the stone starts under them. */
-            FACE_LOW = 32;
+            FACE_LOW = 32,
+            /** Shore carried on to a quay end ({@link #seat}): filled like FILL, with the surface of the nearest bank. */
+            SHORE = 33;
     /**
      * Quay ends that grow out of the shore (MM-D635, Conner 2026-12-18: "ends of the quay dont blend naturally with landscape. feels artificial";
      * replaces the 2026-12-16 quarter-circle U). Where the town stops (not at a dock head) the quay's water edge runs on along the shore until the
@@ -61,6 +63,92 @@ final class QuayFront {
     static final boolean EXITS_DEFAULT = true;
     /** Ladder depth below the water surface (blocks of ladder under sea - 1) so a swimmer can always grab it. */
     static final int LADDER_DEPTH = 2;
+    /** Rows in front of the wall looked at for water, how many of every second one must be water, and the widest stretch of shore the quay runs past. */
+    static final int FRONT_ROWS = 8, FRONT_WET = 3, FRONT_GAP = 3;
+
+    /**
+     * The columns {first, last} of the lane that front water (Conner 2026-12-23, 157,42: "River 2 is clearly bugged. Half of the key is blocked by land"): the quay
+     * used to follow the lane as far as the ground was dry and gentle, into a bank with a slot of water three rows wide cut in front of it. Walks out both ways from
+     * the docks, or from the water nearest the town's middle, and stops at the last wet column before more than {@link #FRONT_GAP} dry ones. Null when no
+     * {@code least} columns in a row front water: then the quay stays as long as the lane.
+     */
+    static int[] fronting(java.util.Set<Integer> lane, int shoreZ, List<int[]> docks, int mid, int least, IntBinaryOperator bed, int sea) {
+        java.util.TreeSet<Integer> wet = new java.util.TreeSet<>();
+        for (int x : lane) {
+            int n = 0;
+            for (int k = 0; k < FRONT_ROWS; k += 2) if (bed.applyAsInt(x, shoreZ + k) < sea - 1) n++;
+            if (n >= FRONT_WET || inDock(docks, x, 0)) wet.add(x);
+        }
+        if (wet.isEmpty()) return null;
+        int[] best = null;
+        int bestAway = Integer.MAX_VALUE, done = Integer.MIN_VALUE;
+        for (int x : wet) {
+            if (x <= done) continue;
+            int e = x;
+            for (Integer n = wet.higher(e); n != null && n - e <= FRONT_GAP + 1; n = wet.higher(e)) e = n;
+            done = e;
+            int away = Math.max(0, Math.max(x - mid, mid - e));
+            if (e - x + 1 >= least && away < bestAway) { best = new int[]{x, e}; bestAway = away; }
+        }
+        if (best == null) return null;
+        for (int[] d : docks) { best[0] = Math.min(best[0], d[0]); best[1] = Math.max(best[1], d[1]); }
+        return best;
+    }
+
+    /** How far a bank may lie from a quay end and still be joined to it, and how far past the end's tip the shore is carried on. */
+    static final int SEAT_REACH = 5, SEAT_PAST = 4;
+
+    /**
+     * Joins a quay end to the shore behind it (Conner 2026-12-23, -42,-42: "the corner should merge better with land"): the taper ends at the lane's row, and
+     * where the bank began a row or more behind it a slit of open water stood between stone and beach. Water between an end's landward side and a bank at most
+     * {@link #SEAT_REACH} rows behind is filled with the bank's own surface ({@link #SHORE}), and past the tip one row less per column, so stone and shore run out together.
+     * {@code quay}: every cell of the quay, stamps too; {@code bed}: natural ground; {@code taken}: buildings.
+     */
+    static List<Cell> seat(List<Cell> quay, int wallZ, IntBinaryOperator bed, java.util.function.BiPredicate<Integer, Integer> taken, int sea) {
+        java.util.TreeMap<Integer, Integer> back = new java.util.TreeMap<>();   // column -> its most landward row
+        java.util.Set<Integer> wall = new java.util.HashSet<>();
+        java.util.Set<Long> own = new java.util.HashSet<>();
+        for (Cell c : quay) {
+            if (c.kind() == DREDGE || c.kind() == DIG || c.kind() == RUBBLE || c.kind() == FACE || c.kind() == FACE_LOW || c.y() < sea - 1 || c.z() > wallZ) continue;
+            own.add(((long) c.x() << 32) ^ (c.z() & 0xffffffffL));
+            back.merge(c.x(), c.z(), Math::min);
+            if (c.z() == wallZ) wall.add(c.x());
+        }
+        List<Cell> out = new ArrayList<>();
+        for (int x0 : wall) for (int s : new int[]{-1, 1}) {
+            if (wall.contains(x0 + s)) continue;
+            int tip = x0;
+            while (back.containsKey(tip + s) && !wall.contains(tip + s)) tip += s;
+            if (wall.contains(tip + s)) continue;   // a gap between two quays, not an end
+            for (int k = 1; k <= Math.abs(tip - x0) + SEAT_PAST; k++) {
+                int x = x0 + s * k, past = Math.max(0, Math.abs(x - tip) * (Math.abs(x - x0) > Math.abs(tip - x0) ? 1 : 0));
+                int from = past == 0 ? back.get(x) - 1 : back.get(tip) - past, bank = Integer.MIN_VALUE;
+                for (int z = from; z >= from - SEAT_REACH && bank == Integer.MIN_VALUE; z--) if (bed.applyAsInt(x, z) >= sea - 1) bank = z;
+                if (bank == Integer.MIN_VALUE) { if (past > 0) break; continue; }
+                for (int z = from; z > bank; z--)
+                    if (!own.contains(((long) x << 32) ^ (z & 0xffffffffL)) && !taken.test(x, z) && bed.applyAsInt(x, z) >= sea - 1 - MAX_FILL) out.add(new Cell(x, z, sea - 1, SHORE));
+            }
+        }
+        return out;
+    }
+
+    /** Widest pit in the lane that is filled ({@link #fillPits}). */
+    static final int PIT = 3;
+
+    /** The lane follows the ground column by column, so one low column of ground made a slot right across lane, deck and wall (87,72 at z 1152). A stretch of up to
+     *  {@link #PIT} columns lower than both its sides is raised to the lower side. Only ever raises. */
+    static void fillPits(Map<Integer, Integer> laneY) {
+        Map<Integer, Integer> was = new java.util.HashMap<>(laneY);
+        for (var e : was.entrySet()) {
+            int to = e.getValue();
+            for (int l = 1; l <= PIT; l++) for (int r = 1; l + r <= PIT + 1; r++) {
+                Integer a = was.get(e.getKey() - l), b = was.get(e.getKey() + r);
+                if (a != null && b != null) to = Math.max(to, Math.min(a, b));
+            }
+            laneY.put(e.getKey(), to);
+        }
+    }
+
     /** The y values (top first) a LADDER cell is placed at: from the deck block's y down through open cells to sea - 1 - LADDER_DEPTH, stopping at the first closed one. Pure: placement and tests share it. */
     static List<Integer> ladderRun(int deckY, int sea, java.util.function.IntPredicate open) {
         List<Integer> out = new ArrayList<>();
