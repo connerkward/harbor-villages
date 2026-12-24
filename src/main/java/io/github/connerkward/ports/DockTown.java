@@ -27,7 +27,7 @@ import java.util.Random;
 import java.util.Set;
 
 /**
- * Dock-first port town (flag {@code dockTown}, default off; Q108): builds the {@link DockTownPlan} into the world. One large dock
+ * Dock-first port town (flag {@code dockTown}, default on; Q108): builds the {@link DockTownPlan} into the world. One large dock
  * (a 15x9 stone plaza, a 7-wide plank pier on log piles, our quay landing steps either side), a 7-wide spine road straight inland
  * with one-block stair steps over a plan-time height profile, a market square on the spine, two cross streets, buildings from the
  * harbour kit slotted flush on the street line with their doors on it, and at the inland end a flat reserved plot (for a stable / inn)

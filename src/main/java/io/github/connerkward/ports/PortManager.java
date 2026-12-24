@@ -97,7 +97,7 @@ public final class PortManager {
             String sid = reg.getKey(en.getKey()) == null ? "?" : reg.getKey(en.getKey()).toString();
             String style = styleOf(level, sid, ss, c) + (isRuined(ss) ? "_ruined" : "");
             if (PortTown.ID.equals(sid)) { PortTown.adopt(level, key, c, ss); data.processed.add(key); data.setDirty(); inFlight.remove(key); continue; }
-            jobs.add(new Job(key, c, style, sid, PortStyle.buildings(ss), dockEnds(ss, level.getSeaLevel())));
+            jobs.add(new Job(key, c, style, sid, WaterSolver.isMineTown(h) ? PortStyle.MINE_TOWN_BUILDINGS : PortStyle.buildings(ss), dockEnds(ss, level.getSeaLevel())));
         }
     }
 
@@ -119,7 +119,7 @@ public final class PortManager {
      * weathered `_ruined` port. Decided from the jigsaw pool names of the village's own pieces: >=25% must match.
      */
     static boolean isRuined(StructureStart ss) {
-        if (RazedLink.razed(ss)) return true;   // razed by Tradewind Lib (MM-D538) and the harbor flag is on: weathered docks
+        if (RazedLink.razed(ss) || MineStreets.abandoned(ss)) return true;   // razed by Tradewind Lib (MM-D538) and the harbor flag is on: weathered docks
         int pool = 0, ruin = 0;
         for (StructurePiece pc : ss.getPieces()) {
             if (!(pc instanceof PoolElementStructurePiece pe)) continue;
@@ -667,6 +667,8 @@ public final class PortManager {
                     String el = pe.getElement().toString();
                     street = el.contains("street") || el.contains("/road") || el.contains("roads");
                     vanish = el.contains("/villagers");   // spawn markers: no blocks
+                } else if (WaterSolver.isMineTown(h)) {
+                    streets.addAll(MineStreets.streets(pc));   // MM-D617: a mining town's slices carry their street columns
                 }
                 if (vanish) continue;
                 all.add(pb);
@@ -745,10 +747,15 @@ public final class PortManager {
                 : level.getStructureManager().getOrCreate(ResourceLocation.fromNamespaceAndPath(PortsMod.MODID, baseId(id)));
         String pal = paletteOf(id);
         StructurePlaceSettings ps = new StructurePlaceSettings().setRotation(rot).setIgnoreEntities(true).addProcessor(new PaletteSwapProcessor(pal));
+        Cranes.apply(ps, quarter ? dock.id() : baseId(id));
         BoundingBox bb = t.getBoundingBox(ps, origin);
         long n0 = System.nanoTime();
         Flags fl = Flags.fromConfig();
         int dug = fl.basins() ? carveBasin(level, sc, origin, rot, id.charAt(6) - '0') : 0;
+        int tierD = id.charAt(6) - '0';
+        if (PortsConfig.HARBOUR_FULL_DEPTH.get() && PortsConfig.HARBOUR_QUAY_WALLS.get() && !id.endsWith("_ruined") && (quarter || QuayWall.wanted(p.quay().asLong(), tierD,
+                QuayWall.chance(tierD, PortsConfig.HARBOUR_QUAY_T1.get(), PortsConfig.HARBOUR_QUAY_T2.get(), PortsConfig.HARBOUR_QUAY_T3.get()))))
+            dug += fullDepth(level, sc, origin, rot, pal, tierD);
         int cut = terraform(level, sc, origin, rot, true);
         long n1 = System.nanoTime();
         boolean ok = t.placeInWorld(level, origin, origin, ps, level.getRandom(), 2);
@@ -1553,6 +1560,47 @@ public final class PortManager {
         return n;
     }
 
+    /** MM-556: a village quay's bed dug to the full depth of the water beside it, right up to the wall ({@link QuayDredge}); before the dock and the wall are placed, so
+     *  their piles and stone stand on the new bed. Loaded chunks and natural blocks only. Returns columns dug. */
+    static int fullDepth(ServerLevel level, JsonObject sc, BlockPos origin, Rotation rot, String pal, int tier) {
+        int sea = level.getSeaLevel(), sx = sc.getAsJsonArray("size").get(0).getAsInt(), sz = sc.getAsJsonArray("size").get(2).getAsInt(), shoreZ = sc.get("shoreZ").getAsInt();
+        JsonObject bt = sc.getAsJsonObject("berth");
+        int[] berth = {bt.get("x").getAsInt(), bt.get("z").getAsInt(), bt.get("w").getAsInt(), bt.get("d").getAsInt()};
+        List<BoundingBox> pieces = buildingBoxes(level, (origin.getX() - 40) >> 4, (origin.getZ() - 40) >> 4, (origin.getX() + 40) >> 4, (origin.getZ() + 40) >> 4, true);
+        java.util.Map<Integer, Integer> edge = new java.util.HashMap<>();
+        for (int x = 0; x < sx; x++) edge.put(x, shoreZ);
+        for (QuayWall.Cell c : QuayWall.plan(sx, shoreZ, berth, QuayWall.terrain(level, origin, rot, pieces))) if (c.kind() != QuayWall.Kind.STEP) edge.put(c.lx(), c.lz() + 1);
+        java.util.function.BiFunction<Integer, Integer, BlockPos> w = (x, z) -> StructureTemplate.transform(new BlockPos(x, 0, z), Mirror.NONE, rot, BlockPos.ZERO).offset(origin.getX(), 0, origin.getZ());
+        java.util.Map<BlockPos, Integer> memo = new java.util.HashMap<>();
+        java.util.function.IntBinaryOperator top = (x, z) -> memo.computeIfAbsent(w.apply(x, z), q -> !loaded(level, q.getX(), q.getZ()) ? sea + 1 : level.getHeight(Heightmap.Types.OCEAN_FLOOR, q.getX(), q.getZ()) - 1);
+        boolean river = false;
+        for (int k = QuayFront.POCKET_ROWS; k < 64 && !river; k++) { BlockPos q = w.apply(sx / 2, shoreZ + k); river = loaded(level, q.getX(), q.getZ()) && top.applyAsInt(sx / 2, shoreZ + k) >= sea - 1; }
+        // ground no higher than one block over the water, between the dock or wall face and the water: a ship would run aground on it, so it goes (seen at a plains village, 2026-12-23)
+        java.util.function.BiPredicate<Integer, Integer> strip = (x, z) -> QuayDredge.strip(edge.get(x), z, top.applyAsInt(x, z), sea);
+        QuayDredge.Plan plan = QuayDredge.plan(edge, List.of(), shoreZ, tier >= 3 ? QuayDredge.MIN_DEPTH : WaterSolver.TIER[Math.max(1, tier)][1], top, sea, river, (x, z) -> strip.test(x, z),
+                (x, z) -> { BlockPos q = w.apply(x, z); return !loaded(level, q.getX(), q.getZ()) || inAny(pieces, q.getX(), q.getZ()) || KeepLink.kept(q.getX(), q.getZ()); });
+        BlockState water = Blocks.WATER.defaultBlockState(), stone = HarbourKit.role(pal, "stone").defaultBlockState();
+        int n = 0;
+        for (QuayFront.Cell c : plan.cells()) {
+            BlockPos q = w.apply(c.x(), c.z());
+            boolean face = c.kind() == QuayFront.FACE;
+            boolean wet = level.getFluidState(new BlockPos(q.getX(), sea - 1, q.getZ())).is(FluidTags.WATER);
+            if (!face && !wet) {   // open water, and the strip of low ground in front of the face; nothing else
+                if (!strip.test(c.x(), c.z()) || !diggable(level.getBlockState(new BlockPos(q.getX(), sea - 1, q.getZ())))) continue;
+                for (int y = sea + 1; y >= sea; y--) { BlockPos bp = new BlockPos(q.getX(), y, q.getZ()); BlockState st = level.getBlockState(bp); if (!st.isAir() && (diggable(st) || st.canBeReplaced())) level.setBlock(bp, Blocks.AIR.defaultBlockState(), 2); }
+                level.setBlock(new BlockPos(q.getX(), sea - 1, q.getZ()), water, 2);
+            }
+            for (int y = c.y() + 1; y < sea - 1; y++) {
+                BlockPos bp = new BlockPos(q.getX(), y, q.getZ());
+                BlockState st = level.getBlockState(bp);
+                if (diggable(st) || st.canBeReplaced()) level.setBlock(bp, face ? stone : water, 2);
+            }
+            n++;
+        }
+        LOG.info("[ports] quay bed at {}: dug to {} blocks of water, {} columns", origin.toShortString(), plan.depth(), n);
+        return n;
+    }
+
     static boolean inAny(List<BoundingBox> boxes, int x, int z) {
         for (BoundingBox b : boxes) if (x >= b.minX() && x <= b.maxX() && z >= b.minZ() && z <= b.maxZ()) return true;
         return false;
@@ -1603,6 +1651,11 @@ public final class PortManager {
     }
 
     /** Natural terrain / plants that terraform may remove (never village or other placed blocks). */
+    /** What a harbour bed may be dug through: natural ground plus the rocks that are in no base-stone tag (calcite stood in the dug beds as ledges up to 4 high) and ores. */
+    static boolean diggable(BlockState st) {
+        return natural(st) || st.is(Blocks.CALCITE) || st.is(Blocks.DRIPSTONE_BLOCK) || st.is(Blocks.MAGMA_BLOCK) || st.is(net.neoforged.neoforge.common.Tags.Blocks.ORES);
+    }
+
     static boolean natural(BlockState st) {
         return st.is(net.minecraft.tags.BlockTags.DIRT) || st.is(net.minecraft.tags.BlockTags.SAND)
                 || st.is(net.minecraft.tags.BlockTags.BASE_STONE_OVERWORLD) || st.is(net.minecraft.tags.BlockTags.TERRACOTTA)

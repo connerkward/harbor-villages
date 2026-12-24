@@ -18,7 +18,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Glue for {@link ArchipelagoPlan} (MM-188), behind {@link PortsConfig#ARCHIPELAGO_STOPS_ENABLED} (default off).
+ * Glue for {@link ArchipelagoPlan} (MM-188), behind {@link PortsConfig#ARCHIPELAGO_STOPS_ENABLED} (default on).
  * This is the planning half only: no blocks are placed and no trade nodes are registered yet.
  *
  * <ul>

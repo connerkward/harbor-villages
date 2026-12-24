@@ -188,7 +188,9 @@ final class PortTownSite {
     }
 
     /**
-     * MM-D556 Q272 A wide fine search of a sea cell (portTownSeaShelf): every point of the cell's {@link #GRID}-block grid within {@code radius} of
+     * MM-D556 Q272 A wide fine search of a sea cell (portTownSeaShelf), and (porttown-river-wide 2026-12-18) of a river cell: the coarse site is biome-only,
+     * so on a river wider than its biome strip, or beside a lake the biome map calls land, it is itself water by heights and its one direction may run
+     * parallel to the channel (gen11 1557,194: both cells' coarse sites were wet and every pad slid along the water). Every point of the cell's {@link #GRID}-block grid within {@code radius} of
      * (cx, cz), nearest the coarse site first (ties: grid order), the coarse site's direction first, then the others; shelving water rules. First
      * point that passes the cheap tests and {@code accept}, or null.
      */
@@ -206,10 +208,11 @@ final class PortTownSite {
                 int d = (coarse.dir() + k) & 3;
                 int shore = shoreDistance(top, sea, x, z, d);
                 if (shore < MIN_SHORE) continue;
-                if (!deepAhead(top, sea, x, z, d, shore, true)) continue;
+                // a river cell: water in front only (its width and length are riverBody's, via accept); a sea cell: the large body too
+                if (coarse.river() ? !waterNear(top, sea, x, z, d, shore, true) : !deepAhead(top, sea, x, z, d, shore, true)) continue;
                 if (range < 0) range = padRange(top, x, z);
                 if (range > maxRange) break;
-                Cand f = new Cand(x, z, d, shore, range, shore + range * 3.0, false, true);
+                Cand f = new Cand(x, z, d, shore, range, shore + range * 3.0, coarse.river(), !coarse.river());
                 if (accept.test(f)) return f;
             }
         }

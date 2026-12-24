@@ -25,7 +25,7 @@ import java.util.concurrent.CompletableFuture;
  * "spawn guarantees land + sea route", Start Q1). Off unless {@code spawnHarbourRadius > 0}.
  *
  * <p>A sea route here is what the rest of the pack already uses: a VERIFIED route between two PLACED ports, which
- * {@link CaravanRoadsBridge} publishes as a WATER edge and civ-layer turns into SEA contracts. This class only makes
+ * {@link CaravanRoadsBridge} publishes as a WATER edge and Contracts and Crates turns into SEA contracts. This class only makes
  * the existing pipeline run near spawn, in the background, until such a route exists:
  * <ol>
  *   <li><b>Evaluate villages near spawn.</b> Generate the start chunks of the village candidates nearest spawn (the
@@ -44,9 +44,9 @@ import java.util.concurrent.CompletableFuture;
  *       spawn-side port's berth toward the known waterside villages and joins the first one it reaches by a corridor on
  *       real water (or, failing that, a bare shore landing at least 256 blocks out), so the route passes verification.</li>
  *   <li><b>Widen.</b> Still idle with no pair and no landing left: the search radius grows by 1024 up to
- *       {@code spawnHarbourMaxRadius}.</li>
+ *       {@code spawnHarbourMaxRadius}, and the next nearest candidates not looked at yet are evaluated.</li>
  * </ol>
- * Once a pair exists, a civ-layer contract board and Harbourmaster are placed at the spawn-side port (if civlayer is
+ * Once a pair exists, a Contracts and Crates contract board and Harbourmaster are placed at the spawn-side port (if tradewind_contracts is
  * loaded). The outcome is saved in {@code data/ports_spawn_harbour}; nothing runs on later boots.
  */
 public final class SpawnHarbour {
@@ -114,6 +114,17 @@ public final class SpawnHarbour {
         run = null;
     }
 
+    /**
+     * True if {@code a} is the better spawn-side port than {@code b}: a port with a village before a bare shore landing
+     * ({@link SpawnFlood#LANDING}, nowhere to put the board or the Harbourmaster), then the one nearer spawn.
+     */
+    static boolean betterSpawnPort(PortSavedData.Node a, PortSavedData.Node b, BlockPos spawn) {
+        boolean la = SpawnFlood.LANDING.equals(a.structure()), lb = SpawnFlood.LANDING.equals(b.structure());
+        if (la != lb) return lb;
+        return Math.hypot(a.village().getX() - spawn.getX(), a.village().getZ() - spawn.getZ())
+                <= Math.hypot(b.village().getX() - spawn.getX(), b.village().getZ() - spawn.getZ());
+    }
+
     static void tick(ServerLevel level) {
         int radius = PortsConfig.SPAWN_HARBOUR_RADIUS.get();
         if (radius <= 0) return;
@@ -130,6 +141,7 @@ public final class SpawnHarbour {
         boolean gaveUp;
         final Map<Long, Integer> targets = new HashMap<>();   // target start chunk -> tick ticketed (in flight)
         final Set<Long> tried = new HashSet<>();               // targets already ticketed once
+        final Set<Long> evaluated = new HashSet<>();           // village candidates earlier rounds took: each widening goes on to the next ones
         final Set<String> pairsTried = new HashSet<>();
         final Map<Long, Landing> landings = new java.util.concurrent.ConcurrentHashMap<>();
         final Set<Long> adopted = new HashSet<>();
@@ -185,9 +197,10 @@ public final class SpawnHarbour {
                 if (r.verified() != PortSavedData.Route.VERIFIED) continue;
                 PortSavedData.Node a = placed.get(r.fromKey()), b = placed.get(r.toKey());
                 if (a == null || b == null) continue;
-                PortSavedData.Node near = dist(a.village()) <= dist(b.village()) ? a : b;
+                PortSavedData.Node near = betterSpawnPort(a, b, spawn) ? a : b;
+                if (dist(near.village()) > radius) near = near == a ? b : a;
                 if (dist(near.village()) > radius) continue;
-                if (best == null || dist(near.village()) < dist(best.village())) { best = near; other = near == a ? b : a; }
+                if (best == null || betterSpawnPort(near, best, spawn)) { best = near; other = near == a ? b : a; }
             }
             if (best == null) return false;
             state.done = true;
@@ -207,9 +220,9 @@ public final class SpawnHarbour {
 
             // 1. evaluate the villages nearest spawn
             if (generatedFor != radius && !PortsMod.generating()) {
-                if (PortsMod.startGenerate(level, null, spawn.atY(63), CANDIDATES, radius)) {
+                if (PortsMod.startGenerate(level, null, spawn.atY(63), CANDIDATES, radius, evaluated)) {
                     generatedFor = radius;
-                    LOG.info("[ports] spawn harbour: evaluating the {} village candidates nearest spawn within {}", CANDIDATES, radius);
+                    LOG.info("[ports] spawn harbour: evaluating the next {} village candidates nearest spawn within {}", CANDIDATES, radius);
                 }
                 return;
             }
@@ -359,7 +372,7 @@ public final class SpawnHarbour {
 
         void board(PortSavedData.Node n) {
             if (n == null) return;
-            if (!ModList.get().isLoaded("civlayer")) {
+            if (!ModList.get().isLoaded("tradewind_contracts")) {
                 state.boardPlaced = true;
                 state.setDirty();
                 return;

@@ -18,7 +18,7 @@ import gen_ports
 OUT = Path(__file__).resolve().parents[1] / "src/main/resources/data/tradewind_harbor_villages/structure"
 DATA_VERSION = 3955  # 1.21.1 (committed .nbt files are still 3465; the game DataFixes them on load)
 
-END, BYTE, INT, STRING, LIST, COMPOUND = 0, 1, 3, 8, 9, 10
+END, BYTE, INT, STRING, LIST, COMPOUND, DOUBLE = 0, 1, 3, 8, 9, 10, 6
 
 
 def _s(v: str) -> bytes:
@@ -29,6 +29,8 @@ def _s(v: str) -> bytes:
 def _payload(tag: int, v) -> bytes:
     if tag == INT:
         return struct.pack(">i", v)
+    if tag == DOUBLE:
+        return struct.pack(">d", v)
     if tag == STRING:
         return _s(v)
     if tag == LIST:
@@ -52,11 +54,16 @@ def to_nbt(st: dict) -> bytes:
     blocks = [
         {"pos": (LIST, (INT, b["pos"])), "state": (INT, b["state"])} for b in st["placeBlocks"]
     ]
+    # cushions one can sit on (VanillaBackport's entity; nothing without that mod): {pos of the half-high block, color}
+    seats = [
+        {"pos": (LIST, (DOUBLE, [c["pos"][0] + 0.5, c["pos"][1] + 0.5, c["pos"][2] + 0.5])), "blockPos": (LIST, (INT, c["pos"])),
+         "nbt": (COMPOUND, {"id": (STRING, "minecraft:cushion"), "color": (STRING, c["color"])})} for c in st.get("cushions", [])
+    ]
     root = {
         "size": (LIST, (INT, st["size"])),
         "palette": (LIST, (COMPOUND, palette)),
         "blocks": (LIST, (COMPOUND, blocks)),
-        "entities": (LIST, (END, [])),
+        "entities": (LIST, (COMPOUND, seats) if seats else (END, [])),
         "DataVersion": (INT, DATA_VERSION),
     }
     return struct.pack(">B", COMPOUND) + _s("") + _payload(COMPOUND, root)

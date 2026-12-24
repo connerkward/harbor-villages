@@ -22,6 +22,7 @@ class RiverQuayTest {
         for (var s : RiverQuay.Style.values())
             for (var q : plan(s)) {
                 if (q.kind() >= RiverQuay.CRANE_POST) continue;
+                if (q.kind() == RiverQuay.STAIR) { assertEquals(SHORE_Z - 1, q.z(), "flights cut into the quay wall, behind the face line: " + q); continue; }
                 assertTrue(q.z() >= SHORE_Z && q.z() <= SHORE_Z + 2, "within 3 rows of the old shoreline: " + q);
                 assertTrue(q.x() >= X0 && q.x() <= X1, "along the straight quay only: " + q);
             }
@@ -44,6 +45,7 @@ class RiverQuayTest {
         assertTrue(c.stream().filter(q -> q.kind() == RiverQuay.BOLLARD).count() >= 10, "bollards along the edge");
         assertTrue(c.stream().anyMatch(q -> q.kind() == RiverQuay.CRANE_ARM && q.z() > SHORE_Z + 2), "crane arm out over the berth");
         assertEquals(2, c.stream().filter(q -> q.kind() == RiverQuay.CRANE_POST).count(), "a crane per berth");
+        for (var q : c) if (q.kind() == RiverQuay.STAIR) assertTrue(c.stream().noneMatch(d -> d.x() == q.x() && d.z() == q.z() && (d.kind() == RiverQuay.DECK_STONE || d.kind() == RiverQuay.DECK_PLANK)), "no stair on the deck " + q);
     }
 
     /** MM-D582 (Q285 A): two berths, each long enough for Small Ships' galleon (12.75) and a small Sable hull (14), clear of slipway and ramp. */
@@ -74,6 +76,12 @@ class RiverQuayTest {
         var timber = plan(RiverQuay.Style.TIMBER);
         assertTrue(timber.stream().noneMatch(q -> q.kind() == RiverQuay.DECK_STONE));
         assertTrue(timber.stream().filter(q -> q.kind() == RiverQuay.PIER).count() >= 20, "stone piers under the planks");
+        // "why are you having stone fences on a wooden dock?": bollards match the deck under them
+        for (var plan : List.of(stone, timber))
+            for (var b : plan) if (b.kind() == RiverQuay.BOLLARD) {
+                boolean wood = plan.stream().anyMatch(d -> d.x() == b.x() && d.z() == b.z() && d.kind() == RiverQuay.DECK_PLANK);
+                assertEquals(wood ? RiverQuay.BOLLARD_TIMBER : RiverQuay.BOLLARD_STONE, b.dir(), "bollard on " + (wood ? "planks" : "stone") + " " + b);
+            }
     }
 
     /** Walk on the planned surfaces (feet height; stairs and slabs half a block): upper quay row SHORE_Z - 1 -> every lower-quay cell and the top water stair. */
@@ -82,7 +90,8 @@ class RiverQuayTest {
             var c = plan(s);
             Map<Long, double[]> stand = new HashMap<>();   // (x, z) -> feet lo, hi
             Set<Long> blocked = new HashSet<>();
-            for (int x = X0 - 2; x <= X1 + 2; x++) stand.put(k(x, SHORE_Z - 1), new double[]{UPPER + 1, UPPER + 1});
+            for (int x = X0 - 2; x <= X1 + 2; x++) { stand.put(k(x, SHORE_Z - 2), new double[]{UPPER + 1, UPPER + 1}); stand.put(k(x, SHORE_Z - 1), new double[]{UPPER + 1, UPPER + 1}); }
+            for (var q : c) if (q.kind() == RiverQuay.STAIR) stand.remove(k(q.x(), q.z()));   // the wall is cut there
             for (var q : c) {
                 long key = k(q.x(), q.z());
                 switch (q.kind()) {
@@ -96,7 +105,7 @@ class RiverQuayTest {
             }
             blocked.forEach(stand::remove);
             Set<Long> seen = new HashSet<>(); ArrayDeque<Long> q = new ArrayDeque<>();
-            long start = k(X0 + 5, SHORE_Z - 1); seen.add(start); q.add(start);
+            long start = k(X0 + 5, SHORE_Z - 2); seen.add(start); q.add(start);
             while (!q.isEmpty()) {
                 long p = q.poll(); double[] a = stand.get(p); int x = (int) (p >> 32), z = (int) p;
                 for (int[] d : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
@@ -112,5 +121,31 @@ class RiverQuayTest {
         }
     }
 
+    /** MM-572 (port 198,-66): a river 48 wide, a few columns of it behind five rows of bank. The landing takes the longest clear stretch, not none. */
+    @Test void aDeepBankInOnePlaceDoesNotTakeTheLanding() {
+        java.util.function.IntFunction<java.util.function.IntBinaryOperator> river = bankFrom -> (x, z) -> z >= SHORE_Z + 48 || x >= bankFrom && x < bankFrom + 6 && z < SHORE_Z + 5 ? SEA + 1 : SEA - 5;
+        assertArrayEquals(new int[]{0, 50}, RiverQuay.stretch(river.apply(100), SEA, 0, 50, SHORE_Z), "wide all along: the whole run");
+        assertEquals(0, RiverQuay.channel(river.apply(12), SEA, 0, 50, SHORE_Z));
+        assertArrayEquals(new int[]{18, 50}, RiverQuay.stretch(river.apply(12), SEA, 0, 50, SHORE_Z));
+        assertArrayEquals(new int[]{0, 29}, RiverQuay.stretch(river.apply(30), SEA, 0, 50, SHORE_Z));
+        assertNull(RiverQuay.stretch(river.apply(8), SEA, 0, 20, SHORE_Z), "no part long enough");
+        assertNull(RiverQuay.stretch((x, z) -> z >= SHORE_Z + 11 ? SEA + 1 : SEA - 5, SEA, 0, 50, SHORE_Z), "a stream stays without");
+        assertNull(RiverQuay.stretch(river.apply(100), SEA, 0, 10, SHORE_Z), "too short a run");
+    }
+
     static long k(int x, int z) { return ((long) x << 32) ^ (z & 0xFFFFFFFFL); }
+
+    /** MM-497 (his stop 3): with the design the lower berth has no along-wall flights, deck bollards, watermen's stairs or slipway; wall bollards stand opposite the fenders. */
+    @Test void designLeavesTheBerthFaceOpen() {
+        int x0 = 0, x1 = 40, shoreZ = 7, upper = 64, sea = 63;
+        var cells = RiverQuay.plan(x0, x1, shoreZ, upper, sea, RiverQuay.berthStarts(x0, x1), RiverQuay.Style.STONE, true);
+        for (var c : cells) {
+            assertFalse(c.kind() == RiverQuay.STAIR || c.kind() == RiverQuay.CUT || c.kind() == RiverQuay.WATER_STAIR || c.kind() == RiverQuay.SLIP, "not built with the design: " + c);
+            if (c.kind() == RiverQuay.BOLLARD) { assertEquals(shoreZ - 1, c.z(), "on the upper wall"); assertEquals(upper + 1, c.y()); assertTrue(cells.stream().anyMatch(f -> f.kind() == RiverQuay.FENDER && f.x() == c.x()), "opposite a fender"); }
+        }
+        assertTrue(cells.stream().anyMatch(c -> c.kind() == RiverQuay.BOLLARD));
+        assertTrue(cells.stream().anyMatch(c -> c.kind() == RiverQuay.DECK_STONE || c.kind() == RiverQuay.DECK_PLANK), "the lower deck stays");
+        var off = RiverQuay.plan(x0, x1, shoreZ, upper, sea, RiverQuay.berthStarts(x0, x1), RiverQuay.Style.STONE);
+        assertTrue(off.stream().anyMatch(c -> c.kind() == RiverQuay.STAIR) && off.stream().anyMatch(c -> c.kind() == RiverQuay.WATER_STAIR), "flag off: unchanged");
+    }
 }

@@ -29,6 +29,27 @@ public final class TownTreeShield {
 
     /** True when a tree at (x, z) must not be placed. Never throws. */
     public static boolean blocks(net.minecraft.world.level.WorldGenLevel level, int x, int z) {
+        return anyPiece(level, x, z, MARGIN, tp -> tp.kind == PortTown.TownPiece.BUILDING || tp.kind == PortTown.TownPiece.STREET && near(tp.cells, x, z, MARGIN));   // a building: anywhere near its box
+    }
+
+    /** The magma feature turns floor blocks within 1 of its origin. */
+    static final int MAGMA_MARGIN = 2;
+
+    /** Pure: is (x, z) within margin of a column dug for ships (world x, y, z, kind quads of a quay piece)? */
+    static boolean overDug(int[] quads, int x, int z, int margin) {
+        for (int i = 0; i + 3 < quads.length; i += 4)
+            if (quads[i + 3] == QuayFront.DIG && Math.abs(quads[i] - x) <= margin && Math.abs(quads[i + 2] - z) <= margin) return true;
+        return false;
+    }
+
+    /** True over a harbour bed dug to full depth (MM-556): vanilla scatters magma on sea floors after the structures are built, and on our dug bed its bubble columns came up
+     *  along the quay and pull swimmers and boats down (seen at -42,-42). Never throws. */
+    public static boolean dugBed(net.minecraft.world.level.WorldGenLevel level, int x, int z) {
+        return anyPiece(level, x, z, MAGMA_MARGIN, tp -> tp.kind == PortTown.TownPiece.QUAY && overDug(tp.cells, x, z, MAGMA_MARGIN));
+    }
+
+    /** Is there a port town piece whose box, grown by {@code margin}, holds (x, z) and that passes {@code test}? */
+    private static boolean anyPiece(net.minecraft.world.level.WorldGenLevel level, int x, int z, int margin, java.util.function.Predicate<PortTown.TownPiece> test) {
         if (!(level instanceof WorldGenRegion region)) return false;
         try {
             ChunkPos centre = region.getCenter();
@@ -47,10 +68,10 @@ public final class TownTreeShield {
                         StructureStart ss = sc == null ? null : sc.getStartForStructure(en.getKey());
                         if (ss == null || !ss.isValid() || !seen.add(ss)) continue;
                         for (StructurePiece p : ss.getPieces()) {
-                            if (!(p instanceof PortTown.TownPiece tp) || (tp.kind != PortTown.TownPiece.STREET && tp.kind != PortTown.TownPiece.BUILDING)) continue;
+                            if (!(p instanceof PortTown.TownPiece tp)) continue;
                             var b = p.getBoundingBox();
-                            if (x < b.minX() - MARGIN || x > b.maxX() + MARGIN || z < b.minZ() - MARGIN || z > b.maxZ() + MARGIN) continue;
-                            if (tp.kind == PortTown.TownPiece.BUILDING || near(tp.cells, x, z, MARGIN)) return true;   // a building: anywhere near its box
+                            if (x < b.minX() - margin || x > b.maxX() + margin || z < b.minZ() - margin || z > b.maxZ() + margin) continue;
+                            if (test.test(tp)) return true;
                         }
                     }
                 }

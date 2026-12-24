@@ -30,7 +30,7 @@ import java.util.Set;
 final class VillageFront {
     private VillageFront() {}
 
-    /** One block of a harbour-front piece: footprint cell (u, v in 0..2), height above the ground (1 = on it), a palette role or block name, facing 'S' = toward the water. */
+    /** One block of a harbour-front piece: footprint cell (u, v in 0..2), height above the ground (1 = on it), a palette role or block name, facing 'N' = toward the land. */
     record Part(int u, int y, int v, String role, char face) {}
 
     static final String[] KINDS = {"stall", "rack", "crates", "bench"};
@@ -66,7 +66,7 @@ final class VillageFront {
                 o.add(new Part(2, 1, 1, "barrel", (char) 0)); o.add(new Part(1, 1, 2, "barrel", (char) 0)); o.add(new Part(0, 1, 2, "barrel", (char) 0));
             }
             default -> {   // bench facing the water, with a lamp post at one end
-                for (int u = 0; u < 3; u++) o.add(new Part(u, 1, 1, "stairs", 'S'));
+                for (int u = 0; u < 3; u++) o.add(new Part(u, 1, 1, "stairs", 'N'));   // the tall half is the back, on the land side
                 o.add(new Part(2, 1, 0, "fence", (char) 0)); o.add(new Part(2, 2, 0, "fence", (char) 0)); o.add(new Part(2, 3, 0, "light", (char) 0));
             }
         }
@@ -238,8 +238,10 @@ final class VillageFront {
             BlockPos w = world(lx0 + pt.u(), lz0 + pt.v(), origin, rot);
             Block b = pt.role().equals("barrel") || pt.role().equals("dried_kelp_block") ? Palettes.block(pt.role()) : Palettes.block(roles.get(pt.role()));
             BlockState st = b.defaultBlockState();
-            if (pt.face() == 'S' && st.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) st = st.setValue(BlockStateProperties.HORIZONTAL_FACING, water);
-            level.setBlock(new BlockPos(w.getX(), max + pt.y(), w.getZ()), st, 2);
+            if (pt.face() == 'N' && st.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) st = st.setValue(BlockStateProperties.HORIZONTAL_FACING, water.getOpposite());
+            BlockPos at = new BlockPos(w.getX(), max + pt.y(), w.getZ());
+            level.setBlock(at, st, 2);
+            if (pt.role().equals("stairs")) HarbourKit.cushion(level, at, "brown");
         }
         return null;
     }

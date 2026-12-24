@@ -84,12 +84,14 @@ public class PortTown extends Structure {
     /** Town-local frame = the dock head's: x along the shore, +z toward the water; the dock occupies x 0..sx-1, z 0..sz-1. */
     record Ctx(ChunkGenerator gen, net.minecraft.world.level.LevelHeightAccessor ha, net.minecraft.world.level.levelgen.RandomState rs, BlockPos origin, Rotation rot, int sea) {
         BlockPos w(int lx, int lz) { return StructureTemplate.transform(new BlockPos(lx, 0, lz), Mirror.NONE, rot, BlockPos.ZERO).offset(origin.getX(), 0, origin.getZ()); }
-        int top(int lx, int lz) {
+        int top(int lx, int lz) { return top(lx, lz, true); }
+        int topExact(int lx, int lz) { return top(lx, lz, false); }
+        private int top(int lx, int lz, boolean margin) {
             BlockPos p = w(lx, lz);
             int k = KeepLink.floorTop(p.getX(), p.getZ());   // kept (older-world) chunk: its real ground (MM-D556 Q273 A)
             if (k != Integer.MIN_VALUE) return k;
-            int g = gen.getBaseHeight(p.getX(), p.getZ(), Heightmap.Types.OCEAN_FLOOR_WG, ha, rs) - 1;
-            return KeepLink.ground(p.getX(), p.getZ(), g);   // MM-D561: blended toward kept chunks within 7 chunks
+            int g = townGround(gen, ha, rs, p.getX(), p.getZ());
+            return margin ? KeepLink.ground(p.getX(), p.getZ(), g) : KeepLink.groundExact(p.getX(), p.getZ(), g);   // MM-D561: blended toward kept chunks within 7 chunks
         }
         /** Town cell (lx, lz) lies in or within {@link KeepLink#MARGIN} of a kept chunk: nothing of the town is placed there. */
         boolean kept(int lx, int lz) { BlockPos p = w(lx, lz); return KeepLink.keptNear(p.getX(), p.getZ()); }
@@ -215,6 +217,16 @@ public class PortTown extends Structure {
     static final int HEIGHT_CACHE_MAX = 200_000;
 
     static long heightKey(int x, int z, int mode) { return ((((long) x & 0x3FFFFFFL) << 26 | ((long) z & 0x3FFFFFFL)) << 2) | (mode & 3); }
+
+    /** Generator ground under a town being laid out, before any blending. One town is laid out more than once (the game asks for its start again about a
+     *  minute later, 2-4 s each time, MM-556): the second time the heights are already here. Bounded like the map above. */
+    private static final java.util.Map<net.minecraft.world.level.levelgen.RandomState, java.util.Map<Long, Integer>> TOWN_GROUND =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    private static int townGround(ChunkGenerator gen, net.minecraft.world.level.LevelHeightAccessor ha, net.minecraft.world.level.levelgen.RandomState rs, int x, int z) {
+        var cache = TOWN_GROUND.computeIfAbsent(rs, r -> new java.util.concurrent.ConcurrentHashMap<>());
+        return cachedHeights(cache, heightMode(ha), (a, b) -> gen.getBaseHeight(a, b, Heightmap.Types.OCEAN_FLOOR_WG, ha, rs) - 1, new Budget(Integer.MAX_VALUE)).applyAsInt(x, z);
+    }
 
     private static java.util.function.IntBinaryOperator heights(GenerationContext ctx, Budget bud) {
         ChunkGenerator gen = ctx.chunkGenerator();
@@ -359,7 +371,7 @@ public class PortTown extends Structure {
         }
         Holder<Biome> biome = ctx.biomeSource().getNoiseBiome(QuartPos.fromBlock(cx), QuartPos.fromBlock(c0), QuartPos.fromBlock(cz), ctx.randomState().sampler());
         String pal = Palettes.styleId(null, null, biome.unwrapKey().map(k -> k.location().toString()).orElse("minecraft:plains"), Palettes.loadedMods());
-        List<TownPiece> pieces = layout(c, pal, ctx.random(), cand.shelving(), cand.river() && riverStage());
+        List<TownPiece> pieces = layout(c, pal, ctx.random(), cand.shelving(), cand.river() && riverStage(), log);   // the bed is dug only for the real town: Country Roads' look-ahead does not need it
         // The layout also runs inside Country Roads' oracle (its heights are the generator's, TerrainSampler.exact): the oracle must see the
         // streets and the gate (caravan-roads TownRoads) and must not announce a town that real generation drops as not viable.
         // MM-D533 (Q241): a layout that is only the dock (no market square: the land behind the shore is a fjord wall, a cliff or more water) used to be
@@ -369,11 +381,26 @@ public class PortTown extends Structure {
             if (log) PortManager.LOG.info("[ports] port town start {}: only {} buildings behind the shore (need {}), no harbor here", ctx.chunkPos(), buildings, MIN_BUILDINGS);
             return Optional.empty();
         }
+        // MM-D601 (Q313 A): SR no longer deletes a port town near a planned river (always_generates tag), so the town itself stays off every channel SR
+        // will carve: no building or street on one. Quay, dock and berths may face a river.
+        List<int[]> landBoxes = new ArrayList<>(), streetCells = new ArrayList<>();
+        for (TownPiece p : pieces) {
+            if (p.kind == TownPiece.BUILDING) { BoundingBox b = p.getBoundingBox(); landBoxes.add(new int[]{b.minX(), b.minZ(), b.maxX(), b.maxZ()}); }
+            else if (p.kind == TownPiece.STREET) streetCells.add(p.cells);
+        }
+        String onRiver = StreamsLink.landOnChannel(landBoxes, streetCells, StreamsLink.PAD, StreamsLink::channel);
+        if (onRiver != null) {
+            if (log) PortManager.LOG.info("[ports] port town start {}: Streams Reflowing will carve a river at {} under the town, no harbor here", ctx.chunkPos(), onRiver);
+            return Optional.empty();
+        }
         if (log) {
             BoundingBox all = null;
             for (TownPiece p : pieces) all = all == null ? p.getBoundingBox() : all.encapsulate(p.getBoundingBox());
-            PortManager.LOG.info("[ports] port town start {}: town at {} facing {} ({}{}), pieces {}..{}, kept-water rule {}", ctx.chunkPos(), sq, best, cand.river() ? "river" : "sea",
-                    cand.shelf() ? ", shelf rules" : "", all == null ? "-" : all.minX() + "," + all.minZ(), all == null ? "-" : all.maxX() + "," + all.maxZ(), KeepLink.on() ? "on" : "off");
+            int chan = RiverQuay.channel(c::top, c.sea, 0, dock.sx() - 1, dock.shoreZ());
+            String kind = !cand.river() ? "" : !riverStage() ? ", dock head" : jutting(chan, dock) ? ", channel " + chan + ": jutting pier"
+                    : RiverQuay.fits(chan) ? ", channel " + chan + ": parallel quay" : ", channel " + chan + ": too narrow for a quay";
+            PortManager.LOG.info("[ports] port town start {}: town at {} facing {} ({}{}{}), pieces {}..{}, kept-water rule {}", ctx.chunkPos(), sq, best, cand.river() ? "river" : "sea",
+                    cand.shelf() ? ", shelf rules" : "", kind, all == null ? "-" : all.minX() + "," + all.minZ(), all == null ? "-" : all.maxX() + "," + all.maxZ(), KeepLink.on() ? "on" : "off");
         }
         return Optional.of(new Plan(sq.atY(c0), pieces));
     }
@@ -398,7 +425,7 @@ public class PortTown extends Structure {
         return resolve(h, sea, coarse, maxRange, berth, false, 0, 0, 0);
     }
 
-    /** {@code wide} (portTownSeaShelf, MM-D556 Q272 A): a sea cell is searched over its whole 16-block grid round (cx, cz) with the shelving rules. */
+    /** {@code wide} (portTownSeaShelf, MM-D556 Q272 A; river cells too since porttown-river-wide 2026-12-18): a cell is searched over its whole 16-block grid round (cx, cz) with the shelving rules. */
     static Optional<Site> resolve(java.util.function.IntBinaryOperator h, int sea, PortTownSite.Cand coarse, int maxRange, int[] berth, boolean wide, int cx, int cz, int radius) {
         try {
             int[] shoreOut = {-1};
@@ -413,7 +440,7 @@ public class PortTown extends Structure {
                 shoreOut[0] = shore;
                 return true;
             };
-            PortTownSite.Cand fine = wide && !coarse.river() ? PortTownSite.wide(h, sea, coarse, cx, cz, radius, maxRange, accept) : PortTownSite.fine(h, sea, coarse, maxRange, accept);
+            PortTownSite.Cand fine = wide ? PortTownSite.wide(h, sea, coarse, cx, cz, radius, maxRange, accept) : PortTownSite.fine(h, sea, coarse, maxRange, accept);
             return fine == null ? Optional.empty() : Optional.of(new Site(fine, shoreOut[0]));
         } catch (Budget.Exceeded e) {
             return Optional.empty();
@@ -479,6 +506,13 @@ public class PortTown extends Structure {
     }
 
     static boolean riverStage() { try { return PortsConfig.RIVER_STAGE.get(); } catch (IllegalStateException e) { return true; } }
+    /** A pier may jut into a river only when it takes at most this share of the channel (water from the old shoreline to the far bank). */
+    static final double JUT_MAX_SHARE = 0.20;
+
+    /** Jutting pier (dock head, 18 rows past the shoreline) on a river this wide? At most {@link #JUT_MAX_SHARE} of it: a channel of 90 or more,
+     *  leaving at least 72 clear past the pier head. Narrower rivers get the parallel quay ({@link RiverQuay}). */
+    static boolean jutting(int channel, HarbourKit.Dock dock) { return dock.sz() - dock.shoreZ() <= JUT_MAX_SHARE * channel; }
+
     static RiverQuay.Style riverQuayStyle() {
         try { return "timber".equalsIgnoreCase(PortsConfig.RIVER_QUAY_STYLE.get()) ? RiverQuay.Style.TIMBER : RiverQuay.Style.STONE; }
         catch (IllegalStateException e) { return RiverQuay.Style.STONE; }
@@ -486,14 +520,18 @@ public class PortTown extends Structure {
 
     /** {@code river}: shelving berth rules (a river, or the sea with portTownSeaShelf); {@code stage}: a river town gets a two-level quay with a lower
      *  berth along its face ({@link RiverQuay}) instead of dock heads jutting into the channel; its upper quay stands a block higher (sea + 1). */
-    static List<TownPiece> layout(Ctx c, String pal, RandomSource rnd, boolean river, boolean stage) {
+    static List<TownPiece> layout(Ctx c, String pal, RandomSource rnd, boolean river, boolean stage, boolean dig) {
         HarbourKit.Dock dock = HarbourKit.dock(DOCK_TIER);
         int mid = dock.sx() / 2;
+        boolean riverTown = stage;
+        // Conner 2026-12-17: the quay type follows the river's width in front of the town: a jutting pier only on a wide river, else the parallel quay
+        if (stage && jutting(RiverQuay.channel(c::top, c.sea, 0, dock.sx() - 1, dock.shoreZ()), dock)) stage = false;
         List<TownPiece> out = new ArrayList<>(), streets = new ArrayList<>();
         Occ occ = new Occ();
         // dock head
         if (!stage) out.add(TownPiece.dock(dock, c.w(0, 0).atY(c.sea - 3), c.rot, pal));
         occ.take(-1, -1, dock.sx(), stage ? dock.shoreZ() + RiverQuay.DEPTH : dock.sz());
+        Set<Long> dockBox = new HashSet<>(occ.built);   // the dock head's own box, not a building (QuayStamps.Fit)
         int qy = stage ? c.sea + 1 : c.sea;   // the upper quay (and the lane) one block higher on a river: the lower berth sits below it
         // market square at the quay head
         int sqY = squareY(median(c, mid - 5, -13, mid + 5, -3), qy);
@@ -525,6 +563,7 @@ public class PortTown extends Structure {
         if (!stage) docks.add(new int[]{0, dock.sx() - 1});   // a river stage town has the quay wall right across (the stage stands in front of it)
         Integer pier2 = stage ? null : secondPier(c, dock, quayY, river);
         if (pier2 != null && c.kept(pier2 - 2, -2, pier2 + dock.sx() + 1, dock.sz() + 1)) pier2 = null;
+        if (pier2 != null && riverTown && !jutting(RiverQuay.channel(c::top, c.sea, pier2, pier2 + dock.sx() - 1, dock.shoreZ()), dock)) pier2 = null;
         List<QuayFront.Cell> berthDig = List.of();
         if (pier2 != null) {
             var bb = PortManager.sidecar("port_t" + DOCK_TIER + "_plains").getAsJsonObject("berth");
@@ -533,9 +572,10 @@ public class PortTown extends Structure {
             occ.take(pier2 - 1, -1, pier2 + dock.sx(), dock.sz());
             docks.add(new int[]{pier2, pier2 + dock.sx() - 1});
         }
-        java.util.Map<Long, Integer> topMemo = new java.util.HashMap<>();
+        java.util.Map<Long, Integer> topMemo = new java.util.HashMap<>(), exactMemo = new java.util.HashMap<>();
         java.util.function.IntBinaryOperator top = (x, z) -> topMemo.computeIfAbsent(Occ.key(x, z), k -> c.top(x, z));
-        List<QuayFront.Cell> quayFront = new ArrayList<>(QuayFront.plan(quayY, dock.shoreZ(), docks, top, c.sea));
+        java.util.function.IntBinaryOperator topExact = (x, z) -> exactMemo.computeIfAbsent(Occ.key(x, z), k -> c.topExact(x, z));
+        List<QuayFront.Cell> quayFront = new ArrayList<>(QuayFront.plan(quayY, dock.shoreZ(), docks, top, topExact, c.sea, PortsConfig.HARBOUR_WATER_EXITS.get()));
         quayFront.addAll(berthDig);
         quayFront.removeIf(q -> c.kept(q.x(), q.z()));
         if (stage) quayFront.removeIf(q -> q.kind() == QuayFront.STEP);   // the lower berth's stairs are the landings on a river
@@ -615,32 +655,121 @@ public class PortTown extends Structure {
         occupied.addAll(occ.cells);
         quayFront.addAll(QuayFront.reclaim(occupied, top, c.sea));
         quayFront.removeIf(q -> c.kept(q.x(), q.z()));
-        TownPiece riverQuay = null;
-        if (stage) {   // the lower berth stands in front of the quay wall, along the straight run that holds the town front
-            java.util.Set<Integer> wall = new java.util.TreeSet<>();
-            for (QuayFront.Cell q : quayFront) if ((q.kind() == QuayFront.WALL || q.kind() == QuayFront.POST) && q.z() == dock.shoreZ() - 1 && q.y() == qy) wall.add(q.x());
-            int x0 = mid, x1 = mid;
-            if (wall.contains(mid)) {
-                while (wall.contains(x0 - 1)) x0--;
-                while (wall.contains(x1 + 1)) x1++;
-                x0 += 1; x1 -= 1;   // a column off each end: the rounded quay ends stay as they are
-                if (RiverQuay.fits(RiverQuay.channel(top, c.sea, x0, x1, dock.shoreZ()))) {
-                    List<Integer> berths = RiverQuay.berthStarts(x0, x1), usable = new ArrayList<>();
-                    List<RiverQuay.Cell> rc = new ArrayList<>(RiverQuay.plan(x0, x1, dock.shoreZ(), qy, c.sea, berths, riverQuayStyle()));
-                    for (int b : berths) {   // MM-D582: each berth dug to depth where the river there takes it
-                        if (!RiverQuay.berthOk(top, c.sea, b, dock.shoreZ()) || c.kept(b - 1, dock.shoreZ(), b + RiverQuay.BERTH_LEN, dock.shoreZ() + RiverQuay.DEPTH + RiverQuay.BERTH_W)) continue;
-                        usable.add(b);
-                        rc.addAll(RiverQuay.dig(top, c.sea, b, dock.shoreZ()));
-                    }
-                    rc.removeIf(q -> c.kept(q.x(), q.z()));
-                    if (!rc.isEmpty()) riverQuay = TownPiece.riverQuay(c, rc, pal, x0, x1, usable);
-                }
+        List<QuayFront.Cell> baseQuay = new ArrayList<>(quayFront);   // MM-497: the stamps' situations are read on the quay as 0.7.22 plans it
+        java.util.Set<Integer> baseWall = new java.util.TreeSet<>();   // the river stage's run is measured on the wall as 0.7.22 builds it (MM-497: the design's flights and apron must not move its berths or cranes)
+        for (QuayFront.Cell q : quayFront) if ((q.kind() == QuayFront.WALL || q.kind() == QuayFront.POST) && q.z() == dock.shoreZ() - 1 && q.y() == qy) baseWall.add(q.x());
+        int[] landing = null;   // the part of the straight run in front of the town that gets the lower berth
+        if (stage && baseWall.contains(mid)) {
+            int a = mid, b = mid;
+            while (baseWall.contains(a - 1)) a--;
+            while (baseWall.contains(b + 1)) b++;
+            landing = RiverQuay.stretch(top, c.sea, a + 1, b - 1, dock.shoreZ());   // a column off each end: the rounded quay ends stay as they are
+            org.slf4j.LoggerFactory.getLogger("ports/quay-design").info("river quay at town origin {}: wall {}..{}, landing at the water {}", c.w(0, 0), a, b, landing == null ? "none, the river is too narrow" : landing[0] + ".." + landing[1]);
+        }
+        List<int[]> ends = new ArrayList<>();
+        List<QuayStamps.Placed> stamps = new ArrayList<>();
+        Set<Integer> reserved = new HashSet<>();   // wall columns no stair or post of ours may use: his own cells, and the river berth's cart ramp
+        if (PortsConfig.HARBOUR_DESIGN_V1.get()) {   // MM-497: his hand-built quays stamped where their situation matches; ours are paced round them
+            stamps.addAll(QuayStamps.forTown(baseQuay, docks, stage, c.sea, dock.shoreZ(), mid, topExact,
+                    (x, z) -> occ.built.contains(Occ.key(x, z)) && !dockBox.contains(Occ.key(x, z)), quayY, ends));
+            stamps.removeIf(p -> c.kept(p.x(), p.z()));
+            for (QuayStamps.Placed p : stamps) if (p.z() == dock.shoreZ() - 1 || p.z() == dock.shoreZ() - 2) reserved.add(p.x());
+            if (landing != null) for (int x = landing[1] - RiverQuay.RAMP_COLS + 1; x <= landing[1]; x++) reserved.add(x);
+        }
+        boolean river2 = stage;   // on a river stage no dock head stands in its box: the wall runs right across it
+        if (PortsConfig.HARBOUR_DESIGN_V1.get()) {   // MM-493: added blocks only, after Conner's hand-built examples (QuayDesign)
+            QuayDesign.Plan dp = QuayDesign.plan(quayFront, quayY, dock.shoreZ(), docks, topExact, c.sea, stage,
+                    (x, z) -> occupied.contains(Occ.key(x, z)) && !(river2 && dockBox.contains(Occ.key(x, z))) || c.kept(x, z), QuayStamps.ways(stamps, dock.shoreZ()), reserved);
+            List<QuayFront.Cell> design = new ArrayList<>(dp.cells());
+            quayFront.removeIf(q -> dp.replaced().contains(Occ.key(q.x(), q.z())));   // the recessed ghats' own deck cells (MM-D635 exception), nothing else
+            org.slf4j.LoggerFactory.getLogger("ports/quay-design").info("quay design v1 at town origin {}: {}", c.w(0, 0), dp.report());
+            design.removeIf(q -> c.kept(q.x(), q.z()));
+            quayFront.addAll(QuayDesign.openWater(design, dock.shoreZ(), c.sea));
+            quayFront.addAll(design);
+        }
+        List<QuayFront.Cell> stampCells = new ArrayList<>();
+        if (PortsConfig.HARBOUR_DESIGN_V1.get()) {   // MM-497: his hand-built quays stamped where their situation matches; the design rules stay only outside them
+            Set<Long> restore = new HashSet<>();
+            List<QuayFront.Cell> design = QuayStamps.clearDesign(quayFront.stream().filter(q -> QuayDesign.isDesign(q.kind())).toList(), stamps, ends, restore, dock.shoreZ());
+            quayFront.removeIf(q -> QuayDesign.isDesign(q.kind()));
+            for (QuayFront.Cell q : baseQuay) if (restore.contains(Occ.key(q.x(), q.z())) && !quayFront.contains(q)) quayFront.add(q);
+            quayFront.addAll(design);
+            for (QuayStamps.Placed p : stamps) {
+                stampCells.add(new QuayFront.Cell(p.x(), p.z(), p.y(), p.kind()));
             }
+            QuayStamps.cutPosts(quayFront, stamps);
+            for (QuayFront.Cell q : QuayDesign.streetPosts(mid, -14, prof, len, topExact, (x, z) -> occupied.contains(Occ.key(x, z)) || c.kept(x, z))) quayFront.add(q);
+            org.slf4j.LoggerFactory.getLogger("ports/quay-design").info("quay stamps at town origin {}: {} cells", c.w(0, 0), stampCells.size());
+        }
+        TownPiece riverQuay = null;
+        Set<Integer> riverRow = new HashSet<>();   // wall columns the river berth uses (its bollards)
+        if (landing != null) {   // the lower berth stands in front of the quay wall, along the straight run that holds the town front
+            int x0 = landing[0], x1 = landing[1];
+            List<Integer> berths = RiverQuay.berthStarts(x0, x1), usable = new ArrayList<>();
+            List<RiverQuay.Cell> rc = new ArrayList<>(RiverQuay.plan(x0, x1, dock.shoreZ(), qy, c.sea, berths, riverQuayStyle(), PortsConfig.HARBOUR_DESIGN_V1.get()));
+            if (!PortsConfig.QUAY_CRANES.get()) Cranes.strip(rc);
+            java.util.Set<Long> designWall = new HashSet<>();   // MM-497: no wall bollard on an edge flight, a ghat or the apron
+            for (QuayFront.Cell q : quayFront) if (QuayDesign.isDesign(q.kind()) && q.kind() != QuayDesign.BLOCK) designWall.add(Occ.key(q.x(), q.z()));
+            for (QuayFront.Cell q : stampCells) designWall.add(Occ.key(q.x(), q.z()));   // MM-526: nor where he built: his own bollards are in the stamp, and over a flight he cut ours hung in the air
+            RiverQuay.dropBollards(rc, designWall);
+            RiverQuay.dropCranes(rc, designWall, dock.shoreZ());
+            for (int b : berths) {   // MM-D582: each berth dug to depth where the river there takes it
+                if (!RiverQuay.berthOk(top, c.sea, b, dock.shoreZ()) || c.kept(b - 1, dock.shoreZ(), b + RiverQuay.BERTH_LEN, dock.shoreZ() + RiverQuay.DEPTH + RiverQuay.BERTH_W)) continue;
+                usable.add(b);
+                rc.addAll(RiverQuay.dig(top, c.sea, b, dock.shoreZ()));
+            }
+            rc.removeIf(q -> c.kept(q.x(), q.z()));
+            for (RiverQuay.Cell q : rc) if (q.z() == dock.shoreZ() - 1) riverRow.add(q.x());
+            if (!rc.isEmpty()) riverQuay = TownPiece.riverQuay(c, rc, pal, x0, x1, usable);
+        }
+        if (RopePoints.state() != null) ropePoints(quayFront, stampCells, riverRow, dock.shoreZ() - 1, qy);
+        if (dig && PortsConfig.HARBOUR_FULL_DEPTH.get()) {
+            long t0 = System.nanoTime();   // MM-556: first of all pieces, so every wall, step and pile placed later stands on the dug bed
+            Set<Integer> quayColumns = new HashSet<>(baseWall);
+            Set<Long> cut = new HashSet<>(), soil = new HashSet<>();
+            for (QuayFront.Cell q : baseQuay) {
+                if ((q.kind() == QuayFront.WALL || q.kind() == QuayFront.POST) && q.z() == dock.shoreZ() - 1) quayColumns.add(q.x());
+                if (q.kind() == QuayFront.DREDGE) cut.add(Occ.key(q.x(), q.z()));
+            }
+            for (QuayFront.Cell q : stampCells) if (q.z() >= dock.shoreZ() && QuayStamps.isSoil(QuayStamps.block(QuayStamps.spec(q.kind())))) soil.add(Occ.key(q.x(), q.z()));
+            List<int[]> piers = new ArrayList<>();
+            for (int[] d : docks) { for (int x = d[0]; x <= d[1]; x++) quayColumns.add(x); piers.add(new int[]{d[0] + StraightPier.X0, d[0] + StraightPier.X1, StraightPier.END_Z}); }
+            QuayDredge.Plan dug = QuayDredge.plan(QuayDredge.straight(quayColumns, dock.shoreZ()), piers, dock.shoreZ(), QuayDredge.MIN_DEPTH, QuayDredge.coarse(top, c.sea), c.sea, riverTown, (x, z) -> cut.contains(Occ.key(x, z)), (x, z) -> soil.contains(Occ.key(x, z)) || c.kept(x, z));
+            org.slf4j.LoggerFactory.getLogger("ports/quay-design").info("quay bed at town origin {}: dug to {} blocks of water, {} columns, planned in {} ms", c.w(0, 0), dug.depth(), dug.cells().size(), (System.nanoTime() - t0) / 1000000);
+            List<QuayFront.Cell> bedCells = QuayDredge.underSteps(dug.cells(), quayFront, c.sea);
+            if (!bedCells.isEmpty()) out.add(0, TownPiece.quay(c, bedCells, pal));
         }
         if (!quayFront.isEmpty()) streets.add(0, TownPiece.quay(c, quayFront, pal));
         out.addAll(streets);   // streets last: they are laid over the graded ground
         if (riverQuay != null) out.add(riverQuay);
+        if (!stampCells.isEmpty()) out.add(TownPiece.quay(c, stampCells, pal));   // last: his stamped cells are the final word on their own cells
         return out;
+    }
+
+    /** Turns about every ninth plain wall column into one that carries a rope connector ({@link RopePoints}): never a stair or beside one, a ladder's column, a bollard or a stamped cell. */
+    static void ropePoints(List<QuayFront.Cell> quay, List<QuayFront.Cell> stampCells, Set<Integer> taken, int wallZ, int qy) {
+        java.util.TreeSet<Integer> wall = new java.util.TreeSet<>(), run = new java.util.TreeSet<>();
+        Set<Integer> no = new HashSet<>(taken);
+        for (QuayFront.Cell q : quay) {
+            if (q.z() != wallZ) continue;
+            run.add(q.x());
+            if (q.kind() == QuayFront.WALL && q.y() == qy) wall.add(q.x());
+            if (QuayDesign.isStair(q.kind())) for (int d = -1; d <= 1; d++) no.add(q.x() + d);
+        }
+        for (QuayFront.Cell q : stampCells) {
+            if (q.z() != wallZ) continue;
+            boolean stair = QuayStamps.block(QuayStamps.spec(q.kind())).equals("role:stone_stairs");
+            for (int d = stair ? -1 : 0; d <= (stair ? 1 : 0); d++) no.add(q.x() + d);
+        }
+        Set<Integer> at = new HashSet<>();
+        Integer from = null, prev = null;
+        for (int x : run) {
+            if (prev != null && x != prev + 1) { at.addAll(RopePoints.columns(from, prev, k -> wall.contains(k) && !no.contains(k) && !QuayFront.isExitColumn(k, true))); from = null; }
+            if (from == null) from = x;
+            prev = x;
+        }
+        if (from != null) at.addAll(RopePoints.columns(from, prev, k -> wall.contains(k) && !no.contains(k) && !QuayFront.isExitColumn(k, true)));
+        quay.replaceAll(q -> q.z() == wallZ && q.kind() == QuayFront.WALL && at.contains(q.x()) ? new QuayFront.Cell(q.x(), q.z(), q.y(), QuayFront.ROPE) : q);
     }
 
     /** The market square opens straight onto the quay lane (lane at sea level in front of the dock head): at most one block above it, so you
@@ -810,7 +939,10 @@ public class PortTown extends Structure {
         }
 
         static TownPiece dock(HarbourKit.Dock d, BlockPos at, Rotation rot, String pal) {
-            return new TownPiece(DOCK, d.id(), pal, at, rot, new int[0], false, box(d.sx(), d.sy(), d.sz(), at.below(16), rot).encapsulate(HarbourKit.world(d.sx() - 1, d.sy(), d.sz() - 1, at, rot)));
+            // the box reaches the berths dug beside the pier and their slopes ({@link StraightPier#BERTHS})
+            int m = StraightPier.BERTH_W + BerthBasin.SLOPE;
+            return new TownPiece(DOCK, d.id(), pal, at, rot, new int[0], false, box(d.sx(), d.sy(), d.sz(), at.below(16), rot).encapsulate(HarbourKit.world(d.sx() - 1, d.sy(), d.sz() - 1, at, rot))
+                    .encapsulate(HarbourKit.world(StraightPier.X1 + m, -16, StraightPier.END_Z + BerthBasin.SLOPE, at, rot)).encapsulate(HarbourKit.world(StraightPier.X0 - m, 0, StraightPier.BERTH_Z0, at, rot)));
         }
 
         static TownPiece building(HarbourKit.Piece p, BlockPos at, Rotation rot, String pal) {
@@ -829,7 +961,8 @@ public class PortTown extends Structure {
                 x0 = Math.min(x0, w.getX()); x1 = Math.max(x1, w.getX()); z0 = Math.min(z0, w.getZ()); z1 = Math.max(z1, w.getZ());
                 y0 = Math.min(y0, l[1]); y1 = Math.max(y1, l[1]);
             }
-            return new TownPiece(STREET, "street", pal, new BlockPos(x0, y0, z0), Rotation.NONE, cells, spine, new BoundingBox(x0, y0 - 4, z0, x1, y1 + 4, z1));
+            // + 1 round the cells: the shoulder bank (street(), MM-D604) writes the columns beside each cell, also across a chunk edge
+            return new TownPiece(STREET, "street", pal, new BlockPos(x0, y0, z0), Rotation.NONE, cells, spine, new BoundingBox(x0 - 1, y0 - 4, z0 - 1, x1 + 1, y1 + 4, z1 + 1));
         }
 
         /** The quay front ({@link QuayFront}): cells are world x, top y, z, kind quadruples; {@code rot} is the town's (toward land = local -z). */
@@ -843,7 +976,7 @@ public class PortTown extends Structure {
                 x0 = Math.min(x0, w.getX()); x1 = Math.max(x1, w.getX()); z0 = Math.min(z0, w.getZ()); z1 = Math.max(z1, w.getZ());
                 y0 = Math.min(y0, q.y()); y1 = Math.max(y1, q.y());
             }
-            return new TownPiece(QUAY, "quay", pal, new BlockPos(x0, y0, z0), c.rot, cells, false, new BoundingBox(x0, y0 - QuayFront.MAX_FILL - 2, z0, x1, y1 + 3, z1));
+            return new TownPiece(QUAY, "quay", pal, new BlockPos(x0, y0, z0), c.rot, cells, false, new BoundingBox(x0 - GRADE_END_RINGS, y0 - QuayFront.MAX_FILL - 2, z0 - GRADE_END_RINGS, x1 + GRADE_END_RINGS, y1 + 3, z1 + GRADE_END_RINGS));
         }
 
         /** The river quay's lower berth ({@link RiverQuay}): cells are world x, y, z, kind, dir quintuples; {@code at} is the dock frame's origin (for
@@ -892,7 +1025,90 @@ public class PortTown extends Structure {
                 }
             }
             HarbourKit.place(level, level.getLevel().getStructureManager(), d.id(), at, rot, pal, chunk);
-            HarbourKit.extendPilings(level, d.pilings(), at, rot, HarbourKit.role(pal, "log"), chunk);
+            straighten(level, chunk, d);
+            digBerths(level, chunk);
+            HarbourKit.extendPilings(level, StraightPier.pilings(d.pilings(), PortsConfig.HARBOUR_DESIGN_V1.get()), at, rot, HarbourKit.role(pal, "log"), chunk);
+        }
+
+        /** Each berth beside the pier dug to its depth ({@link StraightPier#BERTHS}): natural blocks under the water become water down to
+         *  sea - 1 - depth, sloping back to the natural bed over {@link BerthBasin#SLOPE} outside the box; only columns that are water at the surface. */
+        private void digBerths(WorldGenLevel level, BoundingBox chunk) {
+            int surface = level.getSeaLevel() - 1;
+            BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos();
+            for (StraightPier.Berth b : StraightPier.BERTHS) {
+                int target = surface - b.depth();
+                for (int x = b.x0() - BerthBasin.SLOPE; x <= b.x1() + BerthBasin.SLOPE; x++) {
+                    if (x >= StraightPier.X0 && x <= StraightPier.X1) continue;   // never under the pier
+                    for (int z = StraightPier.BERTH_Z0; z <= StraightPier.END_Z + BerthBasin.SLOPE; z++) {
+                        BlockPos w = HarbourKit.world(x, 0, z, at, rot);
+                        if (!chunk.isInside(w.getX(), chunk.minY(), w.getZ()) || KeepLink.kept(w.getX(), w.getZ())) continue;
+                        if (!level.getFluidState(mp.set(w.getX(), surface, w.getZ())).is(FluidTags.WATER)) continue;
+                        int nat = surface;
+                        while (nat > surface - 16 && level.getFluidState(mp.set(w.getX(), nat, w.getZ())).is(FluidTags.WATER)) nat--;
+                        int ring = Math.max(Math.max(b.x0() - x, x - b.x1()), Math.max(0, z - StraightPier.END_Z));
+                        int floor = BerthBasin.floorY(nat, target, Math.max(0, ring));
+                        for (int y = floor + 1; y <= nat; y++) {
+                            BlockState st = level.getBlockState(mp.set(w.getX(), y, w.getZ()));
+                            if (PortManager.natural(st) || st.canBeReplaced()) level.setBlock(mp, Blocks.WATER.defaultBlockState(), 2);
+                        }
+                    }
+                }
+            }
+        }
+
+        /** The placed pier made one straight line with a high and a low side ({@link StraightPier}). */
+        private void straighten(WorldGenLevel level, BoundingBox chunk, HarbourKit.Dock d) {
+            BlockState plank = HarbourKit.role(pal, "planks").defaultBlockState(), stairs = HarbourKit.role(pal, "stairs").defaultBlockState();
+            BlockPos l = StructureTemplate.transform(new BlockPos(0, 0, -1), Mirror.NONE, rot, BlockPos.ZERO);
+            net.minecraft.core.Direction toLand = net.minecraft.core.Direction.fromDelta(l.getX(), 0, l.getZ());
+            BlockPos px = StructureTemplate.transform(new BlockPos(1, 0, 0), Mirror.NONE, rot, BlockPos.ZERO);
+            var FACING = net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING;
+            var WATERLOGGED = net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED;
+            int surface = level.getSeaLevel() - 1;
+            BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos();
+            for (StraightPier.Edit e : StraightPier.plan(PortsConfig.HARBOUR_DESIGN_V1.get())) {
+                BlockPos w = HarbourKit.world(e.x(), e.y(), e.z(), at, rot);
+                if (!chunk.isInside(w.getX(), chunk.minY(), w.getZ()) || KeepLink.kept(w.getX(), w.getZ())) continue;
+                boolean wet = w.getY() <= surface;
+                switch (e.kind()) {
+                    case StraightPier.AIR -> level.setBlock(w, (wet ? Blocks.WATER : Blocks.AIR).defaultBlockState(), 2);
+                    case StraightPier.PLANK -> level.setBlock(w, plank, 2);
+                    case StraightPier.STAIR -> {
+                        BlockState st = stairs.hasProperty(FACING) ? stairs.setValue(FACING, toLand) : stairs;
+                        if (wet && st.hasProperty(WATERLOGGED)) st = st.setValue(WATERLOGGED, true);
+                        level.setBlock(w, st, 2);
+                    }
+                    case StraightPier.ROPE -> RopePoints.stand(level, w.below());
+                    case StraightPier.BARREL -> { if (level.getBlockState(w).isAir()) level.setBlock(w, Blocks.BARREL.defaultBlockState(), 2); }
+                    case StraightPier.LEDGE_STAIR -> {   // rises from the ledge (local +x) onto the high deck (local -x)
+                        BlockState st = stairs.hasProperty(FACING) ? stairs.setValue(FACING, net.minecraft.core.Direction.fromDelta(-px.getX(), 0, -px.getZ())) : stairs;
+                        level.setBlock(w, st, 2);
+                    }
+                    case StraightPier.STONE -> level.setBlock(w, HarbourKit.role(pal, "stone").defaultBlockState(), 2);
+                    case StraightPier.TIP_STAIR -> {   // rises toward the pier's end (local +z)
+                        BlockState st = stairs.hasProperty(FACING) ? stairs.setValue(FACING, toLand.getOpposite()) : stairs;
+                        level.setBlock(w, st, 2);
+                    }
+                    case StraightPier.POST -> {   // 3 fences and a lantern on the deck block, only into air
+                        BlockState fence = HarbourKit.role(pal, "fence").defaultBlockState();
+                        boolean free = true;
+                        for (int k = 1; k <= 4; k++) if (!level.getBlockState(mp.set(w.getX(), w.getY() + k, w.getZ())).isAir()) free = false;
+                        if (free && !level.getBlockState(w).isAir()) {
+                            for (int k = 1; k <= 3; k++) level.setBlock(mp.set(w.getX(), w.getY() + k, w.getZ()), fence, 2);
+                            level.setBlock(mp.set(w.getX(), w.getY() + 4, w.getZ()), Blocks.LANTERN.defaultBlockState(), 2);
+                        }
+                    }
+                    case StraightPier.MOVE -> {
+                        BlockPos src = w.offset(px);
+                        BlockState sb = level.getBlockState(src);
+                        if (!sb.isAir() && level.getBlockState(w).isAir() && chunk.isInside(src.getX(), chunk.minY(), src.getZ())) {
+                            level.setBlock(w, sb, 2);
+                            level.setBlock(mp.set(src), Blocks.AIR.defaultBlockState(), 2);
+                        }
+                    }
+                    default -> { }
+                }
+            }
         }
 
         private void building(WorldGenLevel level, BoundingBox chunk) {
@@ -958,21 +1174,27 @@ public class PortTown extends Structure {
                 int target = PadBlend.target(pad - 1, nat, ring);
                 if (wet) target = Math.min(pad - 1, Math.max(target, sea - 1));
                 if (target == nat) continue;
-                BlockState old = level.getBlockState(mp.set(x, nat, z));
-                BlockState cap = PortManager.ownCap(old) != null ? old : Blocks.GRASS_BLOCK.defaultBlockState();
-                if (target < nat) {
-                    for (int y = level.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z) - 1; y > target; y--) {
-                        BlockState st = level.getBlockState(mp.set(x, y, z));
-                        if (!st.isAir() && PortManager.natural(st)) level.setBlock(mp, Blocks.AIR.defaultBlockState(), 2);
-                    }
-                    if (PortManager.terrain(level.getBlockState(mp.set(x, target, z)))) level.setBlock(mp, cap, 2);
-                } else {
-                    BlockState fill = PortManager.fillUnder(cap);
-                    level.setBlock(mp.set(x, nat, z), fill, 2);
-                    for (int y = nat + 1; y <= target; y++) {
-                        BlockState st = level.getBlockState(mp.set(x, y, z));
-                        if (st.isAir() || st.canBeReplaced() || st.getFluidState().is(FluidTags.WATER)) level.setBlock(mp, y == target ? cap : fill, 2);
-                    }
+                gradeColumn(level, mp, x, z, nat, target);
+            }
+        }
+
+        static final int GRADE_END_RINGS = 4;
+
+        private static void gradeColumn(WorldGenLevel level, BlockPos.MutableBlockPos mp, int x, int z, int nat, int target) {
+            BlockState old = level.getBlockState(mp.set(x, nat, z));
+            BlockState cap = PortManager.ownCap(old) != null ? old : Blocks.GRASS_BLOCK.defaultBlockState();
+            if (target < nat) {
+                for (int y = level.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z) - 1; y > target; y--) {
+                    BlockState st = level.getBlockState(mp.set(x, y, z));
+                    if (!st.isAir() && PortManager.natural(st)) level.setBlock(mp, Blocks.AIR.defaultBlockState(), 2);
+                }
+                if (PortManager.terrain(level.getBlockState(mp.set(x, target, z)))) level.setBlock(mp, cap, 2);
+            } else {
+                BlockState fill = PortManager.fillUnder(cap);
+                level.setBlock(mp.set(x, nat, z), fill, 2);
+                for (int y = nat + 1; y <= target; y++) {
+                    BlockState st = level.getBlockState(mp.set(x, y, z));
+                    if (st.isAir() || st.canBeReplaced() || st.getFluidState().is(FluidTags.WATER)) level.setBlock(mp, y == target ? cap : fill, 2);
                 }
             }
         }
@@ -985,6 +1207,90 @@ public class PortTown extends Structure {
             return Integer.MIN_VALUE;
         }
 
+
+        /** Local direction (dx, dz) to the world direction of this town's rotation. */
+        private net.minecraft.core.Direction worldDir(int dx, int dz) {
+            BlockPos t = StructureTemplate.transform(new BlockPos(dx, 0, dz), Mirror.NONE, rot, BlockPos.ZERO);
+            return net.minecraft.core.Direction.fromDelta(t.getX(), 0, t.getZ());
+        }
+
+        /** MM-493 quay-end design cells (see {@link QuayDesign}): blocks, stairs, posts, dirt and path. */
+        private void placeDesign(WorldGenLevel level, BlockPos.MutableBlockPos mp, int x, int y, int z, int kind, BlockState stone, BlockState aged) {
+            if (kind == QuayDesign.DIRT || kind == QuayDesign.PATH) {   // the natural grass or dirt top block near y becomes dirt / path
+                for (int yy = y + 2; yy >= y - 2; yy--) {
+                    BlockState cur = level.getBlockState(mp.set(x, yy, z));
+                    if (cur.getFluidState().is(FluidTags.WATER)) return;
+                    if (!cur.is(Blocks.GRASS_BLOCK) && !cur.is(Blocks.DIRT) && !cur.is(Blocks.COARSE_DIRT) && !cur.is(Blocks.PODZOL)) continue;
+                    BlockState above = level.getBlockState(mp.set(x, yy + 1, z));
+                    if (!above.isAir() && !above.canBeReplaced()) return;
+                    if (!above.isAir()) level.setBlock(mp.set(x, yy + 1, z), Blocks.AIR.defaultBlockState(), 2);
+                    level.setBlock(mp.set(x, yy, z), kind == QuayDesign.PATH ? Blocks.DIRT_PATH.defaultBlockState() : Blocks.DIRT.defaultBlockState(), 2);
+                    return;
+                }
+                return;
+            }
+            for (int k = 1; k <= 5; k++) {
+                BlockState st = level.getBlockState(mp.set(x, y + k, z));
+                if (!st.isAir() && (PortManager.natural(st) || st.getFluidState().is(FluidTags.WATER) || st.is(BlockTags.LEAVES))) level.setBlock(mp, Blocks.AIR.defaultBlockState(), 2);
+            }
+            BlockState there = level.getBlockState(mp.set(x, y, z));
+            if (!there.isAir() && !there.canBeReplaced() && !there.getFluidState().is(FluidTags.WATER) && !PortManager.natural(there) && !there.is(BlockTags.LEAVES)) return;   // a piece stands here: never overwritten
+            boolean wet = level.getFluidState(mp.set(x, y, z)).is(FluidTags.WATER);
+            BlockState st = Moss.at(level.getSeed(), x, z) ? aged : stone;
+            if (QuayDesign.isStair(kind)) {
+                int[] d = QuayDesign.dir(kind);
+                st = HarbourKit.role(pal, "stone_stairs").defaultBlockState();
+                st = st.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, worldDir(d[0], d[1]));
+                if (wet) st = st.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true);
+            }
+            level.setBlock(mp.set(x, y, z), st, 2);
+            fillDown(level, mp, x, y - 1, z, stone);
+            if (QuayDesign.isPost(kind)) {   // 2 fences and a lantern
+                BlockState fence = HarbourKit.role(pal, "fence").defaultBlockState();
+                for (int k = 1; k <= 3; k++) {
+                    BlockState cur = level.getBlockState(mp.set(x, y + k, z));
+                    if (!cur.isAir() && !cur.canBeReplaced() && !cur.is(BlockTags.LEAVES)) return;
+                }
+                level.setBlock(mp.set(x, y + 1, z), fence, 2);
+                level.setBlock(mp.set(x, y + 2, z), fence, 2);
+                level.setBlock(mp.set(x, y + 3, z), Blocks.LANTERN.defaultBlockState(), 2);
+            }
+        }
+
+        /** One stamp cell (MM-497, from his hand-built quay): the spec's block (a palette role or a literal block) with its properties, facing turned from the town frame. */
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        private void placeStamp(WorldGenLevel level, BlockPos.MutableBlockPos mp, int x, int y, int z, int kind, net.minecraft.core.Direction toLand) {
+            String spec = QuayStamps.spec(kind), id = QuayStamps.block(spec);
+            BlockState st = id.startsWith("role:") ? HarbourKit.role(pal, id.substring(5)).defaultBlockState()
+                    : net.minecraft.core.registries.BuiltInRegistries.BLOCK.get(net.minecraft.resources.ResourceLocation.parse(id)).defaultBlockState();
+            int ax = -toLand.getStepZ(), az = toLand.getStepX();   // local +x in world
+            for (var e : QuayStamps.props(spec).entrySet()) {
+                String k = e.getKey(), v = e.getValue();
+                if (k.equals("f")) {
+                    int[] f = QuayStamps.facing(spec, QuayStamps.sign(kind));
+                    int wx = f[0] * ax - f[1] * toLand.getStepX(), wz = f[0] * az - f[1] * toLand.getStepZ();
+                    if (st.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING))
+                        st = st.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.fromDelta(wx, 0, wz));
+                    continue;
+                }
+                if (k.equals("axis") && !v.equals("y")) v = (v.equals("x")) == (ax != 0) ? "x" : "z";
+                for (net.minecraft.world.level.block.state.properties.Property p : st.getProperties())
+                    if (p.getName().equals(k)) { var val = p.getValue(v); if (val.isPresent()) st = st.setValue(p, (Comparable) val.get()); }
+            }
+            BlockState cur = level.getBlockState(mp.set(x, y, z));
+            if (cur.getFluidState().is(FluidTags.WATER) && st.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED))
+                st = st.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true);
+            level.setBlock(mp, st, 2);
+            if (QuayStamps.filled(spec) && !QuayStamps.isSoil(id) && y >= level.getSeaLevel() - 1) {   // bank gravel that slid onto a step
+                BlockState over = level.getBlockState(mp.set(x, y + 1, z));
+                if (over.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) level.setBlock(mp, Blocks.AIR.defaultBlockState(), 2);
+            }
+            if (QuayStamps.filled(spec)) {   // MM-525: his stone and soil stand on the bed here too, however deep it is
+                BlockState under = QuayStamps.isSoil(id) ? Blocks.DIRT.defaultBlockState() : id.equals("minecraft:sand") ? st : HarbourKit.role(pal, "stone").defaultBlockState();
+                fillDown(level, mp, x, y - 1, z, under);
+            }
+        }
+
         private void quay(WorldGenLevel level, BoundingBox chunk) {
             BlockState stone = HarbourKit.role(pal, "stone").defaultBlockState(), aged = HarbourKit.role(pal, "stone_aged").defaultBlockState();
             BlockState post = HarbourKit.role(pal, "wall").defaultBlockState();
@@ -994,10 +1300,22 @@ public class PortTown extends Structure {
             for (int i = 0; i + 3 < cells.length; i += 4) {
                 int x = cells[i], y = cells[i + 1], z = cells[i + 2], kind = cells[i + 3];
                 if (!chunk.isInside(x, chunk.minY(), z)) continue;
+                if (QuayStamps.isStamp(kind)) { placeStamp(level, mp, x, y, z, kind, toLand); continue; }
                 if (kind == QuayFront.DIG) {
                     for (int yy = y + 1; yy < level.getSeaLevel() - 1; yy++) {
                         BlockState st = level.getBlockState(mp.set(x, yy, z));
-                        if (PortManager.natural(st) || st.canBeReplaced()) level.setBlock(mp, Blocks.WATER.defaultBlockState(), 2);
+                        if (PortManager.diggable(st) || st.canBeReplaced()) level.setBlock(mp, Blocks.WATER.defaultBlockState(), 2);
+                    }
+                    continue;
+                }
+                if (kind == QuayFront.FACE_LOW) for (int yy = level.getSeaLevel() - 1; yy > level.getSeaLevel() - 1 - QuayDredge.STEP_DEPTH; yy--) {
+                    BlockState st = level.getBlockState(mp.set(x, yy, z));
+                    if (st.isAir() || st.canBeReplaced() || PortManager.diggable(st)) level.setBlock(mp, Blocks.WATER.defaultBlockState(), 2);
+                }
+                if (kind == QuayFront.FACE || kind == QuayFront.FACE_LOW) {   // the bank under the wall: stone down to the dug bed, so no dirt or sand shows (or slides out) under the quay
+                    for (int yy = level.getSeaLevel() - 1 - (kind == QuayFront.FACE_LOW ? QuayDredge.STEP_DEPTH : 0); yy > y; yy--) {
+                        BlockState st = level.getBlockState(mp.set(x, yy, z));
+                        if (st.isAir() || st.canBeReplaced() || st.getFluidState().is(FluidTags.WATER) || PortManager.diggable(st)) level.setBlock(mp, Moss.at(level.getSeed(), x, z) ? aged : stone, 2);
                     }
                     continue;
                 }
@@ -1026,6 +1344,28 @@ public class PortTown extends Structure {
                     }
                     continue;
                 }
+                if (kind == QuayDesign.TRIM) {   // stub blend: sand at beach level where the stub's outer columns were, filled down with sand
+                    BlockState sand = Blocks.SAND.defaultBlockState();
+                    for (int k = 1; k <= 5; k++) { BlockState st = level.getBlockState(mp.set(x, y + k, z)); if (!st.isAir() && (PortManager.natural(st) || st.getFluidState().is(FluidTags.WATER) || st.is(BlockTags.LEAVES))) level.setBlock(mp, Blocks.AIR.defaultBlockState(), 2); }
+                    BlockState cur = level.getBlockState(mp.set(x, y, z));
+                    if (cur.isAir() || cur.canBeReplaced() || cur.getFluidState().is(FluidTags.WATER) || PortManager.natural(cur)) level.setBlock(mp, sand, 2);
+                    for (int yy = y - 1; yy > y - 7; yy--) { BlockState st = level.getBlockState(mp.set(x, yy, z)); if (st.isAir() || st.canBeReplaced() || st.getFluidState().is(FluidTags.WATER)) level.setBlock(mp, sand, 2); else break; }
+                    continue;
+                }
+                if (kind == QuayDesign.OPEN) continue;   // MM-497: a cleared STEP / rounded tip corner: nothing is built, the water stays open
+                if (QuayDesign.isDesign(kind)) { placeDesign(level, mp, x, y, z, kind, stone, aged); continue; }
+                if (kind == QuayFront.LADDER) {   // MM-488 water exit: a ladder up the quay wall from under the surface to the deck block, in the first water row
+                    // the wall behind it is a planned cell, often in the NEIGHBOUR chunk (not generated yet at this chunk's edge: it reads as air), so it is never read here
+                    BlockState lad = Blocks.LADDER.defaultBlockState().setValue(net.minecraft.world.level.block.LadderBlock.FACING, toLand.getOpposite());
+                    for (int yy : QuayFront.ladderRun(y, level.getSeaLevel(), yy -> {
+                        BlockState cur = level.getBlockState(mp.set(x, yy, z));
+                        return cur.isAir() || cur.canBeReplaced() || cur.getFluidState().is(FluidTags.WATER);
+                    })) {
+                        BlockState cur = level.getBlockState(mp.set(x, yy, z));
+                        level.setBlock(mp, lad.setValue(net.minecraft.world.level.block.LadderBlock.WATERLOGGED, cur.getFluidState().is(FluidTags.WATER)), 2);
+                    }
+                    continue;
+                }
                 if (kind == QuayFront.STEP) {
                     BlockState st = HarbourKit.role(pal, "stone_stairs").defaultBlockState();
                     if (st.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING) && toLand != null)
@@ -1043,9 +1383,15 @@ public class PortTown extends Structure {
                     BlockState st = level.getBlockState(mp.set(x, y + k, z));
                     if (!st.isAir() && (PortManager.natural(st) || st.getFluidState().is(FluidTags.WATER) || st.is(BlockTags.LEAVES))) level.setBlock(mp, Blocks.AIR.defaultBlockState(), 2);
                 }
-                boolean old = ((x * 31 + z * 17) & 7) == 0;
+                if (kind == QuayFront.RUBBLE) {   // loose stones on the dry bank past a quay end: the natural top block becomes weathered stone, nothing built under it
+                    BlockState cur = level.getBlockState(mp.set(x, y, z));
+                    if (PortManager.natural(cur) && !cur.isAir() && !cur.getFluidState().is(FluidTags.WATER)) level.setBlock(mp, aged, 2);
+                    continue;
+                }
+                boolean old = kind == QuayFront.AGED || Moss.at(level.getSeed(), x, z);
                 level.setBlock(mp.set(x, y, z), old ? aged : stone, 2);
                 if (kind == QuayFront.POST) level.setBlock(mp.set(x, y + 1, z), post, 2);
+                if (kind == QuayFront.ROPE) RopePoints.stand(level, new BlockPos(x, y, z));
                 fillDown(level, mp, x, y - 1, z, stone);
             }
             // no moat: a spit of real shore (later features and the carve shield can leave one the plan could not see) that shuts still water
@@ -1053,14 +1399,14 @@ public class PortTown extends Structure {
             int sea = level.getSeaLevel();
             for (int i = 0; i + 3 < cells.length; i += 4) {
                 int kind = cells[i + 3];
-                if ((kind != QuayFront.WALL && kind != QuayFront.POST) || !chunk.isInside(cells[i], chunk.minY(), cells[i + 2])) continue;
+                if ((kind != QuayFront.WALL && kind != QuayFront.POST && kind != QuayFront.ROPE) || !chunk.isInside(cells[i], chunk.minY(), cells[i + 2])) continue;
                 int[] col = new int[QuayFront.POCKET_ROWS + 1];   // 0 water, 1 land, 2 other (built / unknown)
                 for (int k = 1; k <= QuayFront.POCKET_ROWS; k++) {
                     BlockState st = level.getBlockState(mp.set(cells[i] - toLand.getStepX() * k, sea - 1, cells[i + 2] - toLand.getStepZ() * k));
                     col[k] = st.getFluidState().is(FluidTags.WATER) ? 0 : PortManager.natural(st) && !st.isAir() ? 1 : 2;
                 }
                 int fill = QuayFront.moatFill(col);
-                if (fill > 0) {   // a narrow strip of still water against the shore: the quay runs on into the bank
+                if (fill > 0) {   // a narrow strip of still water against the shore: the quay runs on into the bank (unconditional, as in 0.7.22: never fewer cells)
                     for (int k = 1; k <= fill; k++) {
                         int wx = cells[i] - toLand.getStepX() * k, wz = cells[i + 2] - toLand.getStepZ() * k, wy = cells[i + 1];
                         if (KeepLink.kept(wx, wz)) break;
@@ -1068,7 +1414,7 @@ public class PortTown extends Structure {
                             BlockState st = level.getBlockState(mp.set(wx, yy, wz));
                             if (st.getFluidState().is(FluidTags.WATER) || (!st.isAir() && st.canBeReplaced())) level.setBlock(mp, Blocks.AIR.defaultBlockState(), 2);
                         }
-                        level.setBlock(mp.set(wx, wy, wz), ((wx * 31 + wz * 17) & 7) == 0 ? aged : stone, 2);
+                        level.setBlock(mp.set(wx, wy, wz), Moss.at(level.getSeed(), wx, wz) ? aged : stone, 2);
                         fillDown(level, mp, wx, wy - 1, wz, stone);
                     }
                     continue;
@@ -1087,6 +1433,94 @@ public class PortTown extends Structure {
                         if (st.isAir() || PortManager.natural(st)) level.setBlock(mp, Blocks.WATER.defaultBlockState(), 2);
                     }
                 }
+            }
+            gradeEnds(level, chunk, toLand, sea, mp);
+        }
+
+        /**
+         * Along-shore coordinates of the quay's END columns only: those narrower than the full quay (the taper steps the water face inward) or weathered.
+         * Full-width columns (the middle of the quay, the run-on) are never in the set, so the grade never touches ground beside them. Pure; {@code cells}
+         * are x, y, z, kind quads, {@code toLand} = (stepX, stepZ); depth {@code d} grows toward the water (the landward lane row z = -1 has the lowest d).
+         */
+        /** Kinds that make a column part of the full-width quay: a flight, river steps or a rope point in the wall row do not make it an end. */
+        private static boolean deckColumn(int k) {
+            return k == QuayFront.PAVE || k == QuayFront.WALL || k == QuayFront.POST || k == QuayFront.AGED || k == QuayFront.ROPE || k == QuayDesign.EDGE || QuayDesign.isGhat(k);
+        }
+
+        static Set<Integer> endColumns(int[] cells, int stepX, int stepZ) {
+            int alongX = -stepZ, alongZ = stepX, maxD = Integer.MIN_VALUE;
+            java.util.Map<Integer, Integer> colMax = new java.util.HashMap<>();
+            Set<Integer> aged = new HashSet<>();
+            for (int i = 0; i + 3 < cells.length; i += 4) {
+                int k = cells[i + 3];
+                if (!deckColumn(k)) continue;
+                int d = -(cells[i] * stepX + cells[i + 2] * stepZ), al = cells[i] * alongX + cells[i + 2] * alongZ;
+                colMax.merge(al, d, Math::max);
+                if (k == QuayFront.AGED) aged.add(al);
+                maxD = Math.max(maxD, d);
+            }
+            Set<Integer> out = new HashSet<>(aged);
+            for (var e : colMax.entrySet()) if (e.getValue() < maxD) out.add(e.getKey());
+            return out;
+        }
+
+        /** Grade dry natural ground within {@link #GRADE_END_RINGS} of quay end columns so no lip or drop remains where the end meets real terrain. */
+        private void gradeEnds(WorldGenLevel level, BoundingBox chunk, net.minecraft.core.Direction toLand, int sea, BlockPos.MutableBlockPos mp) {
+            int alongX = -toLand.getStepZ(), alongZ = toLand.getStepX();
+            Set<Long> quayCols = new HashSet<>();
+            for (int i = 0; i + 3 < cells.length; i += 4) {
+                int k = cells[i + 3];
+                if (k == QuayFront.PAVE || k == QuayFront.WALL || k == QuayFront.POST || k == QuayFront.AGED || k == QuayFront.ROPE || k == QuayFront.STEP || (QuayDesign.isDesign(k) && k != QuayDesign.DIRT && k != QuayDesign.PATH && k != QuayDesign.OPEN)) quayCols.add(Occ.key(cells[i], cells[i + 2]));
+            }
+            Set<Integer> endAlong = endColumns(cells, toLand.getStepX(), toLand.getStepZ());
+            if (endAlong.isEmpty()) return;
+            List<int[]> endCells = new ArrayList<>();
+            int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+            for (int i = 0; i + 3 < cells.length; i += 4) {
+                int k = cells[i + 3];
+                if (!deckColumn(k)) continue;
+                int al = cells[i] * alongX + cells[i + 2] * alongZ;
+                if (!endAlong.contains(al)) continue;
+                endCells.add(new int[]{cells[i], cells[i + 1], cells[i + 2]});
+                minX = Math.min(minX, cells[i]); maxX = Math.max(maxX, cells[i]);
+                minZ = Math.min(minZ, cells[i + 2]); maxZ = Math.max(maxZ, cells[i + 2]);
+            }
+            if (endCells.isEmpty()) return;
+            int x0 = Math.max(chunk.minX(), minX - GRADE_END_RINGS), x1 = Math.min(chunk.maxX(), maxX + GRADE_END_RINGS);
+            int z0 = Math.max(chunk.minZ(), minZ - GRADE_END_RINGS), z1 = Math.min(chunk.maxZ(), maxZ + GRADE_END_RINGS);
+            for (int gx = x0; gx <= x1; gx++) for (int gz = z0; gz <= z1; gz++) {
+                if (quayCols.contains(Occ.key(gx, gz)) || KeepLink.kept(gx, gz)) continue;
+                int bestRing = Integer.MAX_VALUE, bestD2 = Integer.MAX_VALUE, ey = 0;
+                for (int[] ec : endCells) {
+                    int dx = gx - ec[0], dz = gz - ec[2];
+                    int ring = Math.max(Math.abs(dx), Math.abs(dz));
+                    int d2 = dx * dx + dz * dz;
+                    if (ring < bestRing || (ring == bestRing && d2 < bestD2)) { bestRing = ring; bestD2 = d2; ey = ec[1]; }
+                }
+                if (bestRing == 0 || bestRing > GRADE_END_RINGS) continue;
+                int nat = ground(level, gx, gz);
+                if (nat == Integer.MIN_VALUE || nat < sea - 1) continue;
+                BlockState natSt = level.getBlockState(mp.set(gx, nat, gz));
+                if (!PortManager.natural(natSt)) continue;
+                boolean blocked = false;
+                for (int yy = nat + 1; yy <= Math.max(nat, ey) + 2; yy++) {
+                    BlockState st = level.getBlockState(mp.set(gx, yy, gz));
+                    if (!st.isAir() && !PortManager.natural(st) && !st.getFluidState().is(FluidTags.WATER)) { blocked = true; break; }
+                }
+                if (blocked) continue;
+                int target = PadBlend.target(ey, nat, bestRing);
+                if (target < nat) target = Math.max(target, Math.min(nat, sea));   // a cut never takes dry land below sea level (cuts only land that stands above the water)
+                if (target > nat) {
+                    int minW = GRADE_END_RINGS + 1;
+                    for (int wx = -GRADE_END_RINGS; wx <= GRADE_END_RINGS; wx++) for (int wz = -GRADE_END_RINGS; wz <= GRADE_END_RINGS; wz++) {
+                        int d = Math.max(Math.abs(wx), Math.abs(wz));
+                        if (d == 0 || d >= minW) continue;
+                        int nx = gx + wx, nz = gz + wz;
+                        if (level.hasChunk(nx >> 4, nz >> 4) && level.getFluidState(mp.set(nx, sea - 1, nz)).is(FluidTags.WATER)) minW = d;
+                    }
+                    target = Math.max(nat, Math.min(target, sea - 1 + minW));
+                }
+                if (target != nat) gradeColumn(level, mp, gx, gz, nat, target);
             }
         }
 
@@ -1112,7 +1546,7 @@ public class PortTown extends Structure {
                     case RiverQuay.DECK_STONE, RiverQuay.DECK_PLANK, RiverQuay.SOLID -> {
                         clearAbove(level, mp, x, y, z, 4);
                         boolean timber = k == RiverQuay.DECK_PLANK;
-                        level.setBlock(mp.set(x, y, z), timber ? plank : (((x * 31 + z * 17) & 7) == 0 ? aged : stone), 2);
+                        level.setBlock(mp.set(x, y, z), timber ? plank : (Moss.at(level.getSeed(), x, z) ? aged : stone), 2);
                         if (!timber) fillDown(level, mp, x, y - 1, z, stone);
                     }
                     case RiverQuay.PIER -> fillDown(level, mp, x, y, z, stone);
@@ -1123,7 +1557,8 @@ public class PortTown extends Structure {
                             level.setBlock(mp, log, 2);
                         }
                     }
-                    case RiverQuay.BOLLARD -> { clearAbove(level, mp, x, y - 1, z, 3); level.setBlock(mp.set(x, y, z), wallB, 2); }
+                    case RiverQuay.BOLLARD -> { clearAbove(level, mp, x, y - 1, z, 3); level.setBlock(mp.set(x, y, z), dir == RiverQuay.BOLLARD_TIMBER ? log : wallB, 2); }
+                    case RiverQuay.CUT -> level.setBlock(mp.set(x, y, z), Blocks.AIR.defaultBlockState(), 2);   // the quay wall over a flight cut into it
                     case RiverQuay.STAIR, RiverQuay.WATER_STAIR -> {
                         clearAbove(level, mp, x, Math.max(y, level.getSeaLevel() - 1), z, 3);   // a step under the surface keeps its water above
                         BlockState st = stairs.hasProperty(FACING) ? stairs.setValue(FACING, rise) : stairs;
@@ -1176,6 +1611,8 @@ public class PortTown extends Structure {
         private void street(WorldGenLevel level, BoundingBox chunk) {
             BlockState path = HarbourKit.role(pal, "path").defaultBlockState();
             BlockState fill = Blocks.DIRT.defaultBlockState();
+            BlockState stair = HarbourKit.role(pal, "stone_stairs").defaultBlockState();
+            int[][] flights = spine && PortsConfig.HARBOUR_DESIGN_V1.get() && stair.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING) ? QuayDesign.flightFacing(cells) : null;   // MM-497 grand staircase
             BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos();
             for (int i = 0; i + 2 < cells.length; i += 3) {
                 int x = cells[i], y = cells[i + 1], z = cells[i + 2];
@@ -1186,13 +1623,47 @@ public class PortTown extends Structure {
                     BlockState st = level.getBlockState(mp.set(x, y + k, z));
                     if (!st.isAir() && (PortManager.natural(st) || st.getFluidState().is(FluidTags.WATER))) level.setBlock(mp, Blocks.AIR.defaultBlockState(), 2);
                 }
-                level.setBlock(mp.set(x, y, z), path, 2);
+                int[] up = flights == null ? null : flights[i / 3];
+                level.setBlock(mp.set(x, y, z), up == null ? path : stair.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.fromDelta(up[0], 0, up[1])), 2);
                 for (int yy = y - 1; yy > y - 10; yy--) {
                     BlockState st = level.getBlockState(mp.set(x, yy, z));
                     if (st.isAir() || st.canBeReplaced() || st.getFluidState().is(FluidTags.WATER) || st.is(BlockTags.LEAVES)) level.setBlock(mp, fill, 2);
                     else break;
                 }
             }
+            for (int i = 0; i + 2 < cells.length; i += 3) bankShoulders(level, chunk, cells[i], cells[i + 1], cells[i + 2], mp);
+        }
+
+        /** Deepest shallow water beside a street that is banked up (deeper water is a berth, the sea or a river: left alone). */
+        static final int BANK_DEPTH = 3;
+
+        /**
+         * MM-D604: the columns beside a street cell that are shallow water just under the path are filled up to the path's level - 1 with the bed's own
+         * material, so no puddle or shoreline water stands in the town. Ground that comes out 1-3 blocks lower than planned does this next to kept
+         * (older-world) water, where new chunks blend down to the old shore (first kept-coast town -715,-680: 7 such columns). Kept columns and the
+         * street's own cells are left alone; water deeper than {@link #BANK_DEPTH} under the path is never filled.
+         */
+        private void bankShoulders(WorldGenLevel level, BoundingBox chunk, int x, int y, int z, BlockPos.MutableBlockPos mp) {
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                int nx = x + dx, nz = z + dz;
+                if (!chunk.isInside(nx, chunk.minY(), nz) || KeepLink.kept(nx, nz) || isCell(nx, nz)) continue;
+                int top = y - 1;
+                if (!level.getFluidState(mp.set(nx, top, nz)).is(FluidTags.WATER) && !level.getFluidState(mp.set(nx, y, nz)).is(FluidTags.WATER)) continue;
+                int bed = top;
+                while (bed > top - BANK_DEPTH - 1 && level.getFluidState(mp.set(nx, bed, nz)).is(FluidTags.WATER)) bed--;
+                if (top - bed > BANK_DEPTH) continue;   // deep: a berth, the sea or a river channel
+                BlockState under = level.getBlockState(mp.set(nx, bed, nz));
+                String n = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(under.getBlock()).getPath();
+                BlockState mat = n.contains("sand") ? Blocks.SAND.defaultBlockState() : n.contains("gravel") ? Blocks.GRAVEL.defaultBlockState() : Blocks.DIRT.defaultBlockState();
+                for (int yy = bed + 1; yy <= top; yy++) level.setBlock(mp.set(nx, yy, nz), yy == top && mat.is(Blocks.DIRT) ? Blocks.GRASS_BLOCK.defaultBlockState() : mat, 2);
+                if (level.getFluidState(mp.set(nx, y, nz)).is(FluidTags.WATER)) level.setBlock(mp, Blocks.AIR.defaultBlockState(), 2);
+            }
+        }
+
+        private boolean isCell(int x, int z) {
+            for (int i = 0; i + 2 < cells.length; i += 3) if (cells[i] == x && cells[i + 2] == z) return true;
+            return false;
         }
     }
 }

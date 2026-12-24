@@ -1,6 +1,9 @@
 {
   "mod_id": "tradewind_harbor_villages",
   "display_name": "Create Atmospherics: Harbor Villages",
+  "aliases": [
+    "Harbor Villages"
+  ],
   "slug": "harbor-villages",
   "summary": "Villages by the water grow real harbors: ports sized to the water, waterfront buildings, port towns, a Shipwright villager and sea routes.",
   "tagline": "Real harbors, docks and port towns for coastal villages",
@@ -17,7 +20,8 @@
     "worldgen"
   ],
   "curseforge_categories": [
-    "World Gen"
+    "Structures",
+    "Create"
   ],
   "dependencies": [
     {
@@ -29,7 +33,7 @@
     {
       "name": "Create Atmospherics",
       "modrinth": "aeronautics-winds-and-weather",
-      "curseforge": "aeronautics-winds-and-weather",
+      "curseforge": "aeronautics-wind-and-weather",
       "type": "optional"
     },
     {
@@ -43,6 +47,12 @@
       "modrinth": "guard-villagers",
       "curseforge": "guard-villagers",
       "type": "optional"
+    },
+    {
+      "name": "Tradewind Lib",
+      "modrinth": "tradewind-lib",
+      "curseforge": "tradewind-lib",
+      "type": "required"
     }
   ],
   "links": {
@@ -97,12 +107,17 @@
       "run/**",
       ".gradle/**",
       "libs/**",
-      "libs/**"
+      "libs/**",
+      "publish/features.json"
     ],
     "jar_exclude": []
   },
   "curseforge": {
     "project_id": 1878896,
-    "url": "https://www.curseforge.com/minecraft/mc-mods/create-atmospherics-harbor-villages"
+    "url": "https://www.curseforge.com/minecraft/mc-mods/create-atmospherics-harbor-villages",
+    "files": {
+      "0.7.52": 10562056,
+      "0.7.53": 10563514
+    }
   }
 }

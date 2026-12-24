@@ -148,6 +148,9 @@ final class Palettes {
         return out;
     }
 
+    /** The block inside a roof whose rim is the "roof" role, or null: most styles roof with one block. */
+    static Block roofField(String style) { String f = roles(style).get("roof_field"); return f == null ? null : block(f); }
+
     /** All shipped style ids (every {@code *.json} but the index). */
     static java.util.List<String> allStyles() {
         java.util.List<String> out = new java.util.ArrayList<>();

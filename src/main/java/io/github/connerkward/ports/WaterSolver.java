@@ -327,6 +327,13 @@ final class WaterSolver {
         return path.equals("village") || path.startsWith("village_") || path.startsWith("village/");
     }
 
+    /** Mining towns (cliff-villages, #minecraft:village since MM-D624): a rugged layout, not a jigsaw one (street boxes, building count, abandoned flag). */
+    static final String MINE_TOWN_ID = "tradewind_cliff_villages:rugged_mine";
+
+    static boolean isMineTown(Holder<Structure> h) {
+        return h.unwrapKey().map(k -> MINE_TOWN_ID.equals(k.location().toString())).orElse(false);
+    }
+
     /** Every village is a port site candidate (Tidal Towns ocean villages are not in the 1.21.1 build). */
     static boolean isPortSite(Holder<Structure> h) {
         return isVillage(h);
@@ -338,7 +345,7 @@ final class WaterSolver {
         var reg = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
         ChunkGeneratorStructureState st = level.getChunkSource().getGeneratorState();
         for (Holder.Reference<Structure> h : reg.holders().toList()) {
-            if (!isVillage(h)) continue;
+            if (!isVillage(h) || isMineTown(h)) continue;   // a mine set cell is a guess until its start exists (terrain-dependent, one cell per 16 chunks): real starts only
             for (StructurePlacement p : st.getPlacementsForStructure(h)) {
                 if (!(p instanceof RandomSpreadStructurePlacement rsp)) continue;
                 int sp = rsp.spacing();

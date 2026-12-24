@@ -48,6 +48,9 @@ public final class PortsConfig {
     public static final ModConfigSpec.IntValue HARBOUR_VILLAGE_MAX_GAP;
     public static final ModConfigSpec.BooleanValue HARBOUR_VILLAGE_INTEGRATE;
     public static final ModConfigSpec.BooleanValue HARBOUR_QUAY_WALLS;
+    public static final ModConfigSpec.BooleanValue HARBOUR_WATER_EXITS;
+    public static final ModConfigSpec.BooleanValue VILLAGERS_SWIM_THROUGH_WAVES;
+    public static final ModConfigSpec.BooleanValue HARBOUR_DESIGN_V1, HARBOUR_FULL_DEPTH, QUAY_CRANES, QUAY_ROPE_POINTS;
     public static final ModConfigSpec.DoubleValue HARBOUR_QUAY_T1, HARBOUR_QUAY_T2, HARBOUR_QUAY_T3;
     public static final ModConfigSpec.BooleanValue HARBOUR_QUARTER, INTEGRATED_PORT, PORT_TOWN, DOCK_TOWN, PORT_TOWN_SEA_SHELF, PORT_TOWN_KEPT_WATER, RIVER_STAGE;
     public static ModConfigSpec.ConfigValue<String> RIVER_QUAY_STYLE;
@@ -111,16 +114,16 @@ public final class PortsConfig {
                         "(min of size cap and measured) and styled for its biome, placed like any port (site search, guards, pilings).",
                         "Already-adopted villages are checked once at the next start. false = none are built (already built ones stay).")
                 .define("adoptedDocksEnabled", true);
-        ARCHIPELAGO_STOPS_ENABLED = b.comment("Archipelago stops (MM-188, default off until Conner playtests): at world start, sample the generator's surface height",
+        ARCHIPELAGO_STOPS_ENABLED = b.comment("Archipelago stops (MM-188, default on): at world start, sample the generator's surface height",
                         "on a bounded 16-block grid (no chunk loads), take the ports-mod WATER edges as the sea routes, and run the pure ArchipelagoPlan",
                         "once, storing the planned island/coast stops in the overworld's ports_archipelago saved data. Nothing is placed yet; placement",
                         "when the chunk generates is a later step. Off = nothing is sampled and no saved data is created. Flipping it on mid-world",
                         "takes effect at the next world start.")
-                .define("archipelagoStopsEnabled", false);
+                .define("archipelagoStopsEnabled", true);
         SPAWN_HARBOUR_RADIUS = b.comment("Spawn harbour (playtest ruling, DECISIONS 2026-12-05 Start Q1): at world creation, make sure a verified",
                         "sea route between two placed ports starts within this many blocks of spawn. Village candidates nearest spawn are",
                         "generated so they are evaluated as ports; the search widens in 1024-block steps up to spawnHarbourMaxRadius.",
-                        "A contract board + Harbourmaster is placed at the spawn-side port when civlayer is loaded. 0 = off.")
+                        "A contract board + Harbourmaster is placed at the spawn-side port when Contracts and Crates (tradewind_contracts) is loaded. 0 = off.")
                 .defineInRange("spawnHarbourRadius", 0, 0, 8000);
         SPAWN_HARBOUR_MAX_RADIUS = b.comment("Widest village search for the spawn harbour, in blocks.")
                 .defineInRange("spawnHarbourMaxRadius", 4096, 256, 12000);
@@ -160,7 +163,7 @@ public final class PortsConfig {
         ICE_CHECK_ENABLED = b.comment("Seasonal sea routes. Ice counts as the water it would melt into when routes and adopted harbours are",
                         "measured, so a frozen harbour still joins the sea graph; each verified route is then live-checked against the",
                         "world's real blocks and is OPEN or ICED IN (ice on the line). Melting or clearing the ice (fire, heat, mining, summer) reopens it",
-                        "within ~10 s while its chunks are loaded; a refreeze closes it. civ-layer posts no sea contract on an iced-in",
+                        "within ~10 s while its chunks are loaded; a refreeze closes it. Contracts and Crates posts no sea contract on an iced-in",
                         "route and its harbour board says why. false = ice is land, routes are judged once at verification.")
                 .define("iceCheckEnabled", true);
 
@@ -217,6 +220,25 @@ public final class PortsConfig {
                         "shoreline either side of the dock, in the village style's stone roles. Chance per tier below, rolled per village (same answer on reload).",
                         "Stops at village pieces and existing quays; never touches the berth. Ruined ports get none. false = none.")
                 .define("quayWalls", true);
+        VILLAGERS_SWIM_THROUGH_WAVES = b.comment("Create Atmospherics pushes everything that floats along with its waves, about as hard as a villager swims: one that fell in at a sea port hung a few",
+                        "blocks off the quay and never got out (MM-528: 5 to 7 of 16 out in 8 to 10 minutes, 15 of 16 without the push). true = waves do not carry villagers and wandering traders;",
+                        "players, items, boats and other mobs still drift. false = the mod's own behaviour.")
+                .define("villagersSwimThroughWaves", true);
+        HARBOUR_WATER_EXITS = b.comment("Water exits (MM-488): extra landing stairs along a town's quay front, one every 6 columns, so a villager that falls in the water is never",
+                        "more than 3 blocks from a stair out. Only adds blocks. false = the 0.7.22 stairs only (one every 12).")
+                .define("waterExits", true);
+        HARBOUR_DESIGN_V1 = b.comment("Quay-end design v1 (MM-493): a stepped cale at each quay tip, fence-and-lantern posts, a landward kerb, a dirt landing, projecting river steps",
+                        "(ghats) and waterside step runs, after Conner's hand-built examples. Only adds blocks to the quay. false = the 0.7.24 quay.")
+                .define("designV1", true);
+        QUAY_CRANES = b.comment("Cranes on quays, piers and river berths. Off for now (Conner 2026-12-23: they interfere with the ships); they come back when their arms clear a moored",
+                        "ship. The deck under them is the same either way. Only ports generated from now on change.")
+                .define("quayCranes", false);
+        QUAY_ROPE_POINTS = b.comment("Rope connectors about every 9 blocks along quays and piers, to tie ships to. Only with Create Aeronautics installed (its rope connector block);",
+                        "without it nothing is built.")
+                .define("quayRopePoints", true);
+        HARBOUR_FULL_DEPTH = b.comment("Port towns: the bed in front of the quay wall and round the piers is dug to the full depth of the river or sea beside it, right up to the wall,",
+                        "so ships never run aground at a berth (Conner 2026-12-22). false = the natural slope with small dug berths.")
+                .define("fullDepthAtQuay", true);
         HARBOUR_QUAY_T1 = b.comment("Chance of a quay wall at a T1 boat jetty.").defineInRange("quayChanceT1", 0.15, 0.0, 1.0);
         HARBOUR_QUAY_T2 = b.comment("Chance of a quay wall at a T2 wharf.").defineInRange("quayChanceT2", 0.6, 0.0, 1.0);
         HARBOUR_QUAY_T3 = b.comment("Chance of a quay wall at a T3 deep-water harbour.").defineInRange("quayChanceT3", 1.0, 0.0, 1.0);
@@ -224,13 +246,13 @@ public final class PortsConfig {
                         "our own kit and grown into a waterfront: a quay wall always, 2 (T1) / 4 (T2) / 6 (T3) waterfront buildings (fish market, net loft,",
                         "warehouse, tavern, chandlery, harbourmaster or customs house), a boathouse and side jetties (T2+), moored rowboats, each building's door",
                         "joined to the street by a lane in the village's street block. Same site search and safety rules as 0.3.12. false = 0.3.13 behaviour.")
-                .define("harbourQuarter", false);
+                .define("harbourQuarter", true);
         INTEGRATED_PORT = b.comment("Integrated port (Q72 approach 3, DECISIONS 2026-12-09; needs villageBound + villageIntegrate; overrides harbourQuarter's site rules): the harbour quarter",
                         "placed by the water it stands on and the infrastructure around it. River (the water across is under ~44 blocks): a stone quay along the bank with",
                         "a landing stage parallel to it, nothing jutting into the channel (T1/T2 only). Lake or bay (44-110): dock head, tier at most 2. Open sea (over 110,",
                         "or reaching the edge of what was read): dock head with piers, any tier. Sites keep 10 blocks clear of every road, bridge and causeway, 4 of every",
                         "other piece (walls, mills, bridge pieces), and start beside the village's streets. false = 0.4.0 behaviour (harbourQuarter's site rules).")
-                .define("integratedPort", false);
+                .define("integratedPort", true);
         PORT_TOWN = b.comment("Port town structure (Q72 A): a village laid out around its harbour (dock head, market square at the quay head, main street up",
                         "the slope, side streets along the shore, houses behind), structure set tradewind_harbor_villages:port_towns. MM-D507 Q201 B: on by default; spacing/thinning in data/tradewind_harbor_villages/worldgen/structure_set/port_towns.json + PortTownSite. false = the structure never generates.")
                 .define("portTown", true);
@@ -239,7 +261,7 @@ public final class PortsConfig {
                         "flush on the street line, and a reserved plot + gate at the inland end for a stable / inn that caravan roads attach to. Built only by",
                         "/ports docktown <x> <z> (op) for now; no world generation yet. false = the command refuses and nothing is registered with caravan-roads.",
                         "The town is built from this mod's own harbour kit.")
-                .define("dockTown", false);
+                .define("dockTown", true);
         b.pop();
 
         b.push("placement");
@@ -268,16 +290,17 @@ public final class PortsConfig {
         PORT_TOWN_KEPT_WATER = b.comment("MM-D556 Q273 A: a port town may face kept (older-world) water: the site search reads kept chunks' real ground (keepmask_ground.bin),",
                         "and no piece, quay cell or fill is placed in a kept chunk (Tradewind Lib's keep veto then only refuses a town whose pieces touch one).",
                         "false = kept chunks are read as the generator's terrain and the keep buffer applies in full.",
-                        "OFF by default (port-sites test 2026-12-17): new chunks beside kept water are blended down into it, which the generator's heights",
-                        "do not show, so a town planned there stood in the sea (1416,119: water between every row of houses). Needs a blend-aware height model.",
-                        "Tradewind Lib's keep veto exempts port towns only when its settings return KeepBuffer.PORT_TOWNS as keepFacingPattern.")
-                .define("portTownKeptWater", false);
+                        "ON by default since ports 0.7.14 (MM-D604): heights beside kept chunks come from the keep-blend predictor (Tradewind Lib KeepBlend, 2-block shore",
+                        "margin, MM-D585), the lib's keep veto applies the facing rule to port towns while this is on (lib 0.7.19), streets bank the shallow",
+                        "shoreline water beside them. Verified on the kept-coast town at -715,-680 (gen8 clone): 0 water columns, walk test pass, 0 kept chunks written.",
+                        "false = kept chunks read as the generator's terrain and the full keep buffer applies (no port town on the old coast).")
+                .define("portTownKeptWater", true);
         RIVER_STAGE = b.comment("Conner 2026-12-17: a river port town gets a two-level quay instead of a dock head across the channel: the upper (street) quay",
                         "a block higher, a lower berth along its face just over the water with a vertical stone face, fender piles, bollards, stairs up to the",
-                        "upper quay along the wall, a cart ramp, a slipway, and two berths (MM-D582) dug for ships, each with watermen's stairs and a crane. It reaches 3 blocks into",
+                        "upper quay along the wall, a cart ramp, a slipway, and two berths (MM-D582) dug for ships, each with watermen's stairs (and a crane with quayCranes). It reaches 3 blocks into",
                         "the river and is left out where that would take more than a quarter of the channel. false = the dock head as before.")
                 .define("riverLandingStage", true);
-        RIVER_QUAY_STYLE = b.comment("The lower berth: \"stone\" (stone deck, timber where the crane works) or \"timber\" (plank deck on stone piers).")
+        RIVER_QUAY_STYLE = b.comment("The lower berth: \"stone\" (stone deck, timber in the middle of each berth) or \"timber\" (plank deck on stone piers).")
                 .define("riverQuayStyle", "stone");
         b.pop();
 

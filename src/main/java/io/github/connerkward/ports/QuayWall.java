@@ -84,6 +84,9 @@ final class QuayWall {
         return out;
     }
 
+    /** Wall columns with a rope point ({@link RopePoints}): the 4th and 14th from the dock, never a bollard or a landing step. */
+    static boolean ropeColumn(int lx, int sx) { int i = lx >= sx ? lx - sx : -1 - lx; return i == 3 || i == 13; }
+
     private static long key(int lx, int lz) { return ((long) lx << 32) ^ (lz & 0xffffffffL); }
 
     /** The berth rectangle plus a one-block margin. */
@@ -91,19 +94,10 @@ final class QuayWall {
         return x >= berth[0] - 1 && x <= berth[0] + berth[2] && z >= berth[1] - 1 && z <= berth[1] + berth[3];
     }
 
-    /** Builds the wall for a placed port; returns the number of blocks set (0 = none). Server thread. */
-    static int build(ServerLevel level, com.google.gson.JsonObject sc, BlockPos origin, Rotation rot, String palette, List<BoundingBox> pieces) {
-        return buildCells(level, sc, origin, rot, palette, pieces, null);
-    }
-
-    /** As {@link #build}; the planned wall cells (port-local) are added to {@code outCells} when it is not null. */
-    static int buildCells(ServerLevel level, com.google.gson.JsonObject sc, BlockPos origin, Rotation rot, String palette, List<BoundingBox> pieces, List<Cell> outCells) {
+    /** The live ground round a port at {@code origin}, in port-local columns. */
+    static Terrain terrain(ServerLevel level, BlockPos origin, Rotation rot, List<BoundingBox> pieces) {
         int sea = level.getSeaLevel();
-        int sx = sc.getAsJsonArray("size").get(0).getAsInt(), shoreZ = sc.get("shoreZ").getAsInt();
-        var bt = sc.getAsJsonObject("berth");
-        int[] berth = {bt.get("x").getAsInt(), bt.get("z").getAsInt(), bt.get("w").getAsInt(), bt.get("d").getAsInt()};
-        var roles = Palettes.roles(palette);
-        Terrain t = new Terrain() {
+        return new Terrain() {
             BlockPos w(int lx, int lz) { return StructureTemplate.transform(new BlockPos(lx, 0, lz), Mirror.NONE, rot, BlockPos.ZERO).offset(origin.getX(), 0, origin.getZ()); }
             public boolean water(int lx, int lz) {
                 BlockPos p = w(lx, lz);
@@ -128,6 +122,21 @@ final class QuayWall {
                 return PortManager.natural(st) && !st.canBeReplaced() && !AdoptedDocks.quayBlock(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString());
             }
         };
+    }
+
+    /** Builds the wall for a placed port; returns the number of blocks set (0 = none). Server thread. */
+    static int build(ServerLevel level, com.google.gson.JsonObject sc, BlockPos origin, Rotation rot, String palette, List<BoundingBox> pieces) {
+        return buildCells(level, sc, origin, rot, palette, pieces, null);
+    }
+
+    /** As {@link #build}; the planned wall cells (port-local) are added to {@code outCells} when it is not null. */
+    static int buildCells(ServerLevel level, com.google.gson.JsonObject sc, BlockPos origin, Rotation rot, String palette, List<BoundingBox> pieces, List<Cell> outCells) {
+        int sea = level.getSeaLevel();
+        int sx = sc.getAsJsonArray("size").get(0).getAsInt(), shoreZ = sc.get("shoreZ").getAsInt();
+        var bt = sc.getAsJsonObject("berth");
+        int[] berth = {bt.get("x").getAsInt(), bt.get("z").getAsInt(), bt.get("w").getAsInt(), bt.get("d").getAsInt()};
+        var roles = Palettes.roles(palette);
+        Terrain t = terrain(level, origin, rot, pieces);
         List<Cell> cells = plan(sx, shoreZ, berth, t);
         if (outCells != null) outCells.addAll(cells);
         Block stone = Palettes.block(roles.get("stone")), aged = Palettes.block(roles.get("stone_aged")), stairs = Palettes.block(roles.get("stone_stairs")), post = Palettes.block(roles.get("wall"));
@@ -170,7 +179,7 @@ final class QuayWall {
             for (int y = top; y >= sea - 3; y--) {
                 BlockPos bp = new BlockPos(p.getX(), y, p.getZ());
                 if (y < top && !level.getBlockState(bp).canBeReplaced() && !PortManager.natural(level.getBlockState(bp))) break;
-                boolean old = y < top && ((p.getX() * 31 + p.getZ() * 17 + y) & 7) == 0;
+                boolean old = y < top && Moss.at(level.getSeed(), p.getX(), y, p.getZ());
                 level.setBlock(bp, (old ? aged : stone).defaultBlockState(), 2);
                 n++;
             }
@@ -178,6 +187,7 @@ final class QuayWall {
                 BlockPos up = new BlockPos(p.getX(), top + 1, p.getZ());
                 if (level.getBlockState(up).isAir() || level.getBlockState(up).canBeReplaced()) { level.setBlock(up, post.defaultBlockState(), 2); n++; }
             }
+            if (c.kind() == Kind.WALL && ropeColumn(c.lx(), sx) && RopePoints.stand(level, new BlockPos(p.getX(), top, p.getZ()))) n++;
         }
         return n;
     }

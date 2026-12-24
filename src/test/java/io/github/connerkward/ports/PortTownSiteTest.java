@@ -338,6 +338,27 @@ class PortTownSiteTest {
         }
     }
 
+    /** gen11 1557,194 (porttown-river-wide 2026-12-18): the biome-only coarse site of a river cell lay in the water by heights and faced along the channel, so
+     *  the one-direction fine search slid along water and found no pad. The wide search takes any land pad of the cell facing the river from any side. */
+    @Test void riverCellWithAWetParallelCoarseSiteStillFindsABank() {
+        IntBinaryOperator t = bank(3, z -> true);
+        PortTownSite.Cand coarse = new PortTownSite.Cand(20, 0, 0, 16, 0, 0, true);   // x 20 is river water; dir 0 (+z) runs along the channel
+        var fine = PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, t, new PortTown.Budget(PortTown.MAX_SAMPLES_WIDE)), SEA, coarse, 6, BERTH);
+        assertTrue(fine.isEmpty(), "the one-direction search has nothing to slide along");
+        var wide = PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, t, new PortTown.Budget(PortTown.MAX_SAMPLES_WIDE)), SEA, coarse, 6, BERTH, true, 20, 0, 64);
+        assertTrue(wide.isPresent());
+        assertTrue(wide.get().cand().river(), "keeps the river flag, so riverBody and the quay rules apply");
+        assertFalse(wide.get().cand().shelf());
+        int x = wide.get().cand().x(), d = wide.get().cand().dir();
+        assertTrue((x < 0 && d == 3) || (x >= 60 && d == 1), "a bank pad facing across the channel, got x " + x + " dir " + d);
+    }
+
+    @Test void wideRiverSearchStillNeedsABody() {
+        IntBinaryOperator pondBank = (x, z) -> Math.abs(z) > 30 ? SEA + 2 : bank(3, q -> true).applyAsInt(x, z);
+        PortTownSite.Cand coarse = new PortTownSite.Cand(20, 0, 0, 16, 0, 0, true);
+        assertTrue(PortTown.resolve(PortTown.cachedHeights(new java.util.HashMap<>(), 0, pondBank, new PortTown.Budget(PortTown.MAX_SAMPLES_WIDE)), SEA, coarse, 6, BERTH, true, 20, 0, 64).isEmpty());
+    }
+
     @Test void riverBerthMayShelveNextToTheQuay() {
         // rows 8..11 (next to the quay) 2 deep, rows 12..15 4 deep: passes for a river, fails for the sea
         IntBinaryOperator shelf = (x, z) -> z < 12 ? SEA - 2 : SEA - 4;

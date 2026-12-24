@@ -5,6 +5,11 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.block.Block;
@@ -104,7 +109,8 @@ final class HarbourKit {
 
     /** Places a kit template with the village palette; {@code clip} limits it to one chunk (worldgen) or null. */
     static boolean place(ServerLevelAccessor level, StructureTemplateManager m, String id, BlockPos at, Rotation rot, String palette, BoundingBox clip) {
-        StructurePlaceSettings ps = new StructurePlaceSettings().setRotation(rot).setIgnoreEntities(true).addProcessor(new PaletteSwapProcessor(palette));
+        StructurePlaceSettings ps = new StructurePlaceSettings().setRotation(rot).addProcessor(new PaletteSwapProcessor(palette));   // its only entities are the tavern's cushions
+        Cranes.apply(ps, id);
         if (clip != null) ps.setBoundingBox(clip);
         return template(m, id).placeInWorld(level, at, at, ps, level.getRandom(), 2);
     }
@@ -123,6 +129,18 @@ final class HarbourKit {
             }
         }
         return n;
+    }
+
+    /** A cushion one can sit on (MM-D783), on the step of the stair or slab at {@code pos}: VanillaBackport's entity, nothing without that mod. */
+    static void cushion(ServerLevelAccessor level, BlockPos pos, String color) {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("id", "minecraft:cushion");
+        tag.putString("color", color);
+        ListTag at = new ListTag();
+        for (double d : new double[]{pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5}) at.add(DoubleTag.valueOf(d));
+        tag.put("Pos", at);
+        tag.putInt("TileX", pos.getX()); tag.putInt("TileY", pos.getY()); tag.putInt("TileZ", pos.getZ());
+        if (BuiltInRegistries.ENTITY_TYPE.containsKey(ResourceLocation.withDefaultNamespace("cushion"))) EntityType.create(tag, level.getLevel()).ifPresent(level::addFreshEntity);
     }
 
     static Block role(String palette, String role) {

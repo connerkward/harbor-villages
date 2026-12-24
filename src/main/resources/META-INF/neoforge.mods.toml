@@ -48,6 +48,13 @@ ordering = "AFTER"
 side = "BOTH"
 
 [[dependencies.tradewind_harbor_villages]]
+    modId="tradewind_lib"
+    type="required"
+    versionRange="[0.7.38,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.tradewind_harbor_villages]]
     modId="tradewind_currency"
     type="optional"
     versionRange="[0.1.0,)"

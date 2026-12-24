@@ -23,7 +23,7 @@ import java.util.List;
  * MM-D507 Q195 A: villages standing on open water (joshie:village_ocean, mr_tidal_towns villages, anything whose centre is on deep water) are
  * ADOPTED as harbours through {@link PortsApi#adoptPort} instead of being "no port". Berths = the ends of the village's own boardwalk / dock pieces
  * ({@link PortManager#dockEnds}); {@link PortAdopter} keeps those whose water meets a tier bar, so only ends that reach tier-depth water count.
- * Once adopted, {@link #pump} dresses the berth lightly in the village's palette: two mooring posts on the deck, a harbour board (civ-layer, when
+ * Once adopted, {@link #pump} dresses the berth lightly in the village's palette: two mooring posts on the deck, a harbour board (Contracts and Crates, when
  * loaded) and one moored ship (Small Ships cog, when loaded). Idempotent: {@link PortSavedData#dressedWater} records the villages done.
  */
 final class WaterVillageDressing {
@@ -141,11 +141,11 @@ final class WaterVillageDressing {
             level.setBlock(p.above(2), Blocks.LANTERN.defaultBlockState(), 2);
         }
         sb.append("; ").append(posts.size()).append(" mooring post(s)");
-        // 2. harbour board (civ-layer's contract board, WATER) on the nearest standable deck toward the village
-        if (ModList.get().isLoaded("civlayer")) {
+        // 2. harbour board (Contracts and Crates' contract board, WATER) on the nearest standable deck toward the village
+        if (ModList.get().isLoaded("tradewind_contracts")) {
             Boolean b = SpawnHarbourBoard.place(level, n, pos -> level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null);
             sb.append("; board ").append(b == null ? "pending" : b ? "placed" : "no spot");
-        } else sb.append("; board skipped (civlayer not loaded)");
+        } else sb.append("; board skipped (tradewind_contracts not loaded)");
         // 3. one ship berth: a Small Ships cog on open water beside the berth
         if (ModList.get().isLoaded("smallships")) {
             BlockPos spot = null;

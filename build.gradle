@@ -51,8 +51,9 @@ dependencies {
     compileOnly caravanJar
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
-    // civ-layer: OPTIONAL at runtime (not in the public build). SpawnHarbourBoard places the spawn-side contract board when civlayer is loaded.
-    if (!publishBuild) compileOnly files("${repoRoot}/civ-layer/build/libs/civ-layer-neoforge-1.21.1-${civlayer_version}.jar")
+    // Contracts and Crates (tradewind_contracts): OPTIONAL at runtime (not in the public build). SpawnHarbourBoard places the spawn-side
+    // contract board through ContractsApi when tradewind_contracts is loaded (MM-379; it was civ-layer's ContractBoards before).
+    if (!publishBuild) compileOnly files("${repoRoot}/contracts-and-crates/build/libs/contracts-and-crates-neoforge-1.21.1-${contracts_version}.jar")
 }
 
 tasks.named('test', Test) { useJUnitPlatform() }

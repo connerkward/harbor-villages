@@ -51,6 +51,7 @@ class K(gen_ports.Builder):
         self.dx, self.dz = ox, oz
         self.rnd = random.Random(w * 131 + d * 17 + h)
         self.meta = {}
+        self.cushions = []
 
     def stone(self, x, y, z, aged=0.18):
         self.set(x, y, z, MCB if self.rnd.random() < aged else CB)
@@ -160,9 +161,15 @@ class K(gen_ports.Builder):
                 else:
                     self.set(x, 0, z, mat)
 
+    def seat(self, x, y, z, color):
+        """A half-high slab with a cushion one can sit on."""
+        self.set(x, y, z, SL, type="bottom")
+        self.cushions.append((x, y, z, color))
+
     def done(self, kind, door, front="south", **meta):
         """door = body (x, z) of the cell outside the door. Sidecar coordinates are template-local (offsets added)."""
         out = self.export()
+        out["cushions"] = [dict(pos=[x + self.ox, y, z + self.oz], color=c) for x, y, z, c in self.cushions]
         out["meta"] = dict(kind=kind, body=[self.ox, self.oz, self.w, self.d],
                            door=[door[0] + self.ox, door[1] + self.oz], front=front, **meta)
         return out
@@ -303,12 +310,10 @@ def tavern():
     b.set(2, 1, 1, BARREL, facing="south")
     b.set(4, 1, 1, "minecraft:smoker", facing="south", lit="false")
     b.ladder(5, 1, 4, 1, "south")
-    for tx in (2, 4):
-        b.set(tx, 1, 5, FN)
-        b.set(tx, 2, 5, "minecraft:oak_pressure_plate")
-    b.set(1, 1, 5, ST, facing="west", half="bottom")
-    b.set(5, 1, 5, ST, facing="east", half="bottom")
-    b.set(3, 1, 5, ST, facing="north", half="bottom")
+    for tx in (1, 5):   # a table at each side wall, the way to the bar free between them; no fake furniture (MM-D783)
+        b.set(tx, 1, 5, SL, type="top")
+        b.seat(tx, 1, 4, "red")
+        b.seat(tx, 1, 6, "red")
     b.lamp(3, 3, 4)
     b.lamp(4, 3, 9)   # over the door, under the jetty
     # rooms

@@ -35,6 +35,9 @@ final class PortStyle {
         return r;
     }
 
+    /** A mining town (chunk slices of one planned blob, no jigsaw buildings to count) takes the size of a village. */
+    static final int MINE_TOWN_BUILDINGS = 20;
+
     static int buildings(StructureStart ss) {
         int n = 0;
         for (StructurePiece pc : ss.getPieces())

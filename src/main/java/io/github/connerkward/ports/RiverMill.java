@@ -61,6 +61,7 @@ public final class RiverMill {
     // ---- template frame (build_mill.py, river=True). x east, z south, local north (z small) is the water side ----
     static final int G = 3;                      // floor layer; world floor y = the river's top water block y (banks here are flush with it)
     static final int SX = 13, SY = 14, SZ = 12;  // template extent: x along the bank, z away from the river (river is z <= 1)
+    static final int NEIGHBOUR_CHUNKS = 10;      // how far a village start is looked for round a mill
     static final int CX = 6, WZ = 3;             // wheel column on the leat row; the river cell it faces is (6,1)
     static final int SEARCH_PAD = 18;            // house reach beyond the radius
     static final int PATH_MAX = 28;
@@ -525,7 +526,7 @@ public final class RiverMill {
                     j.center().toShortString(), System.currentTimeMillis() - t0, why[0], why[1], why[2], why[3], why[4], why[5], why[6]);
             return false;
         }
-        String pal = Palettes.known(j.style());
+        String pal = Palettes.known(styleAt(level, j, best.box()));
         BlockPos wheel = StreamMill.build(level, best, pal);
         BlockState pathBlock = Palettes.block(Palettes.roles(pal).get("path")).defaultBlockState();
         int laid = 0;
@@ -550,13 +551,42 @@ public final class RiverMill {
         return true;
     }
 
+    /** Our own port towns are small wooden outposts of a village: the village itself, up to this much farther off, is what a mill is seen with. */
+    static final double PORT_TOWN_YIELDS = 48;
+
+    static double standsOut(String structure, double distance) { return structure.startsWith(PortsMod.MODID + ":") ? distance + PORT_TOWN_YIELDS : distance; }
+
+    /** The style of the village the mill stands beside. A mill may lie far out from its own village, right next to another one: then it wears that one's look. */
+    static String styleAt(ServerLevel level, Job j, BoundingBox mill) {
+        String style = j.style();
+        double near = Double.MAX_VALUE;
+        var reg = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
+        int mx = mill.getCenter().getX(), mz = mill.getCenter().getZ();
+        for (int cx = (mx >> 4) - NEIGHBOUR_CHUNKS; cx <= (mx >> 4) + NEIGHBOUR_CHUNKS; cx++) for (int cz = (mz >> 4) - NEIGHBOUR_CHUNKS; cz <= (mz >> 4) + NEIGHBOUR_CHUNKS; cz++) {
+            ChunkAccess ch = level.getChunk(cx, cz, net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS, false);
+            if (ch == null) continue;
+            for (var en : ch.getAllStarts().entrySet()) {
+                StructureStart ss = en.getValue();
+                if (!ss.isValid() || !ss.getChunkPos().equals(ch.getPos()) || PortManager.isRuined(ss)) continue;
+                Holder<Structure> h = reg.getResourceKey(en.getKey()).flatMap(reg::getHolder).orElse(null);
+                if (h == null || !WaterSolver.isPortSite(h)) continue;
+                double d = Double.MAX_VALUE;
+                for (StructurePiece pc : ss.getPieces()) d = Math.min(d, rectDist(pc.getBoundingBox(), mx, mz));
+                d = standsOut(String.valueOf(reg.getKey(en.getKey())), d);
+                if (d < near) { near = d; style = PortManager.styleOf(level, String.valueOf(reg.getKey(en.getKey())), ss, ss.getBoundingBox().getCenter()); }
+            }
+        }
+        if (!style.equals(j.style())) LOG.info("[ports] mill of village {} stands beside another village: built in its style {}, not {}", j.center().toShortString(), style, j.style());
+        return style;
+    }
+
     private static BlockPos sp0(BoundingBox bb) { return bb.getCenter(); }
 
     // ---- 5. place (server thread) ----
     static void place(ServerLevel level, PortSavedData data, Job j, Cand c) {
         String id = "river_mill_plains";   // the one base template; the village's style swaps its materials (PaletteSwapProcessor), roof included
         StructureTemplate t = level.getStructureManager().getOrCreate(ResourceLocation.fromNamespaceAndPath(PortsMod.MODID, id));
-        String pal = Palettes.known(j.style());
+        String pal = Palettes.known(styleAt(level, j, box(c.rot(), c.mir(), c.origin(), 0, 0, SX - 1, SZ - 1)));
         StructurePlaceSettings ps = new StructurePlaceSettings().setRotation(c.rot()).setMirror(c.mir()).setIgnoreEntities(true).addProcessor(new PaletteSwapProcessor(pal));
         BlockPos origin = c.origin();
         int floorY = origin.getY() + G;
@@ -581,7 +611,7 @@ public final class RiverMill {
                 boolean porch = lz == 11;
                 if (porch && (lx < 5 || lx > 7)) continue;
                 BlockPos col = at(c.rot(), c.mir(), origin, lx, lz);
-                BlockState base = porch ? Blocks.DIRT.defaultBlockState() : Blocks.COBBLESTONE.defaultBlockState();
+                BlockState base = porch ? Blocks.DIRT.defaultBlockState() : HarbourKit.role(pal, "stone").defaultBlockState();   // the walls' own stone
                 for (int y = origin.getY() - 1; y > origin.getY() - 40; y--) {
                     BlockPos bp = new BlockPos(col.getX(), y, col.getZ());
                     BlockState st = level.getBlockState(bp);

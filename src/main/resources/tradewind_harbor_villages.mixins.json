@@ -8,7 +8,9 @@
     "AbridgedBridgeStructureMixin",
     "VillagerGoalPackagesMixin",
     "EclipticOpenSeaMixin",
-    "TreeTownShieldMixin"
+    "TreeTownShieldMixin",
+    "HarbourMagmaMixin",
+    "VillagerWavesMixin"
   ],
   "injectors": {
     "defaultRequire": 0

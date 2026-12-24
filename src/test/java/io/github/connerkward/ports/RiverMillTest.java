@@ -106,4 +106,11 @@ class RiverMillTest {
     void aMillStandingOnlyOnTheBankNeverBlocks() {
         assertFalse(mill(creek(100, 4), 103).blocks());
     }
+
+    /** 1552 175 in the gen12 world: a port town 15 blocks off, the brick village 30. */
+    @org.junit.jupiter.api.Test
+    void aMillBetweenAPortTownAndAVillageLooksLikeTheVillage() {
+        org.junit.jupiter.api.Assertions.assertTrue(RiverMill.standsOut("tradewind_harbor_villages:port_town", 15) > RiverMill.standsOut("ctov:medium/village_plains_fortified", 30));
+        org.junit.jupiter.api.Assertions.assertTrue(RiverMill.standsOut("tradewind_harbor_villages:port_town", 5) < RiverMill.standsOut("minecraft:village_plains", 90));
+    }
 }

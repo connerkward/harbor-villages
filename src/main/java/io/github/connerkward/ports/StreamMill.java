@@ -276,6 +276,8 @@ final class StreamMill {
         BlockState trap = role(style, "trapdoor", Blocks.OAK_TRAPDOOR).defaultBlockState();
         BlockState roofSt = role(style, "roof", Blocks.OAK_STAIRS).defaultBlockState();
         BlockState roofSlab = role(style, "roof_slab", Blocks.OAK_SLAB).defaultBlockState();
+        Block inner = Palettes.roofField(style);
+        BlockState fieldSt = inner == null ? roofSt : inner.defaultBlockState(); // inside the rim
         BlockState path = role(style, "path", Blocks.DIRT_PATH).defaultBlockState();
         BlockState torch = role(style, "light", Blocks.TORCH).defaultBlockState();
         BlockState air = Blocks.AIR.defaultBlockState();
@@ -316,7 +318,7 @@ final class StreamMill {
             int h = S + 5 + (HALF - Math.abs(u));
             if (u == 0) { w.put(sp.at(u, v, h), roofSlab); continue; }
             Direction up = u > 0 ? f.getOpposite() : f;
-            w.put(sp.at(u, v, h), with(with(roofSt, "facing", up), "half", Half.BOTTOM));
+            w.put(sp.at(u, v, h), with(with(v == 0 || v == DEPTH + 1 || Math.abs(u) == HALF ? roofSt : fieldSt, "facing", up), "half", Half.BOTTOM));
         }
         // 5. openings: door in the back wall, open window gaps in the side walls with trapdoor shutters, torches inside
         BlockPos d0 = sp.at(0, DEPTH, S);

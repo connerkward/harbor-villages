@@ -58,6 +58,7 @@ public class PortsMod {
         container.registerConfig(ModConfig.Type.COMMON, PortsConfig.SPEC);
         modBus.addListener(Shipwright::onRegister);
         RazedLink.register();
+        KeepLink.register();
         PortTown.register(modBus);   // tradewind_harbor_villages:port_town structure type + piece (generates only with portTown = true)
         io.github.connerkward.ports.fisherman.FishermanEntities.register(modBus);
         NeoForge.EVENT_BUS.register(new io.github.connerkward.ports.fisherman.FishermanEvents());
@@ -155,13 +156,14 @@ public class PortsMod {
         final java.util.Set<BlockPos> held = new java.util.HashSet<>();                  // fast: probe ticket kept until FULL starts
         final long t0 = System.currentTimeMillis();
         int total = -1, done, probed, full;
+        java.util.Set<Long> tried;   // the caller's record of candidates already taken; null = none kept
 
-        Gen(ServerLevel level, net.minecraft.commands.CommandSourceStack src, BlockPos centre, int count, int radius) {
+        Gen(ServerLevel level, net.minecraft.commands.CommandSourceStack src, BlockPos centre, int count, int radius, java.util.Set<Long> skip) {
+            this.tried = skip;
             this.level = level; this.src = src; this.centre = centre; this.count = count; this.radius = radius;
+            final java.util.Set<Long> before = skip == null ? java.util.Set.of() : java.util.Set.copyOf(skip);
             this.cands = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-                List<BlockPos> cs = new ArrayList<>(new WaterSolver(level).candidates(centre, radius).values());
-                cs.sort((a, b) -> Double.compare(a.distSqr(centre), b.distSqr(centre)));
-                return cs;
+                return nearestUntried(new WaterSolver(level).candidates(centre, radius).values(), centre, before);
             }, net.minecraft.Util.backgroundExecutor());
         }
     }
@@ -172,9 +174,23 @@ public class PortsMod {
     static boolean generating() { return gen != null; }
 
     static boolean startGenerate(ServerLevel ow, net.minecraft.commands.CommandSourceStack src, BlockPos c, int count, int radius) {
+        return startGenerate(ow, src, c, count, radius, null);
+    }
+
+    /** @param tried candidate chunks ({@link ChunkPos#toLong}) earlier rounds took, skipped now; this round's are added to it. Null = no record. */
+    static boolean startGenerate(ServerLevel ow, net.minecraft.commands.CommandSourceStack src, BlockPos c, int count, int radius,
+                                 java.util.Set<Long> tried) {
         if (gen != null) return false;
-        gen = new Gen(ow, src, c, count, radius);
+        gen = new Gen(ow, src, c, count, radius, tried);
         return true;
+    }
+
+    /** Candidates not tried yet, nearest to {@code centre} first. */
+    static List<BlockPos> nearestUntried(java.util.Collection<BlockPos> cands, BlockPos centre, java.util.Set<Long> tried) {
+        List<BlockPos> cs = new ArrayList<>();
+        for (BlockPos p : cands) if (!tried.contains(ChunkPos.asLong(p))) cs.add(p);
+        cs.sort((a, b) -> Double.compare(a.distSqr(centre), b.distSqr(centre)));
+        return cs;
     }
 
     /** The spawn harbour found its sea route: drop the candidates not yet started (fast search only; the old path ran all). */
@@ -211,6 +227,7 @@ public class PortsMod {
             }
             g.total = Math.min(cs.size(), g.count);
             (g.fast ? g.todo : g.fullTodo).addAll(cs.subList(0, g.total));
+            if (g.tried != null) for (BlockPos p : cs.subList(0, g.total)) g.tried.add(ChunkPos.asLong(p));
             LOG.info("[ports] generate: {} candidate villages within {} of {}; generating nearest {} ({} at a time, async{})",
                     cs.size(), g.radius, g.centre.toShortString(), g.total, GEN_IN_FLIGHT, g.fast ? ", structure-start probe first" : "");
         }
